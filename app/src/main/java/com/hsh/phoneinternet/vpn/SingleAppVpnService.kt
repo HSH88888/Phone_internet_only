@@ -21,7 +21,7 @@ import android.os.Process
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
-import android.system.PollFd
+import android.system.StructPollfd
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.hsh.phoneinternet.MainActivity
@@ -167,7 +167,7 @@ class SingleAppVpnService : VpnService() {
     }
 
     private fun buildTunnel(allowed: String): ParcelFileDescriptor? {
-        val builder = VpnService.Builder()
+        val builder = Builder()
         builder.setSession(getString(R.string.app_name) + " 방화벽")
         builder.addAddress("10.88.0.2", 32)
         builder.addRoute("0.0.0.0", 0)
@@ -201,18 +201,24 @@ class SingleAppVpnService : VpnService() {
     /** 터널로 들어온 패킷을 읽어서 그냥 버린다. 아무 데도 보내지 않는다. */
     private fun startDrain(fd: ParcelFileDescriptor) {
         draining = true
-        val rawFd = fd.fd
         val fileDescriptor = fd.fileDescriptor
         drainThread = thread(name = "tun-drain", isDaemon = true) {
-            val pollFds = arrayOf(PollFd(rawFd, OsConstants.POLLIN.toShort(), 0.toShort()))
+            val pollFds = arrayOf(
+                StructPollfd().apply {
+                    this.fd = fileDescriptor
+                    events = OsConstants.POLLIN.toShort()
+                },
+            )
             val buffer = ByteArray(64 * 1024)
             while (draining) {
+                pollFds[0].revents = 0
                 val ready = try {
                     Os.poll(pollFds, 500)
                 } catch (e: ErrnoException) {
                     if (e.errno == OsConstants.EINTR) 0 else break
                 }
                 if (ready <= 0) continue
+                if (pollFds[0].revents.toInt() == 0) continue
                 val read = try {
                     Os.read(fileDescriptor, buffer, 0, buffer.size)
                 } catch (_: ErrnoException) {
