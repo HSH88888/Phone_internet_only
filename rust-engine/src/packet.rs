@@ -707,6 +707,43 @@ mod tests {
         assert_eq!(Transport::from_ipv6_next_header(58).as_str(), "icmpv6");
     }
 
+    /// TUN 루프가 fd의 **소유권을 가져가지 않는지**(닫지 않는지) 고정한다.
+    ///
+    /// fd는 Android `ParcelFileDescriptor`가 소유한다. 루프가 끝나며 fd를 닫으면
+    /// 서비스가 `tunnel.close()`로 한 번 더 닫아 이중 close가 되고,
+    /// 이중 close는 다른 스레드의 fd를 닫아 버릴 수 있다.
+    #[cfg(unix)]
+    #[test]
+    fn tun_loop_does_not_close_the_fd() {
+        use std::os::unix::io::AsRawFd;
+
+        let file = std::fs::File::open("/dev/null").expect("/dev/null");
+        let fd = file.as_raw_fd();
+        let stats = Arc::new(PacketStats::new());
+        let control = Arc::new(TunControl::new());
+        let thread = spawn_tun_loop(fd, Arc::clone(&stats), Arc::clone(&control));
+
+        // 루프가 실제로 돌기 시작할 때까지 잠깐 기다린다.
+        let mut started = false;
+        for _ in 0..100 {
+            if control.is_running() {
+                started = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(started, "TUN 루프가 시작되지 않았다");
+
+        control.request_stop();
+        thread.join().expect("TUN 루프 스레드를 join 할 수 없습니다");
+        assert!(!control.is_running());
+
+        // F_GETFL 이 성공하면 fd가 아직 열려 있다는 뜻이다.
+        let flags = unsafe { sys::fcntl(fd, sys::F_GETFL) };
+        assert!(flags >= 0, "TUN 루프가 빌려온 fd를 닫아 버렸습니다");
+        drop(file);
+    }
+
     #[test]
     fn control_flag_works() {
         let control = TunControl::new();

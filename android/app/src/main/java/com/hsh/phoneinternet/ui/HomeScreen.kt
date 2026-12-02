@@ -60,6 +60,7 @@ import com.hsh.phoneinternet.core.CapLevel
 import com.hsh.phoneinternet.core.CapPeriod
 import com.hsh.phoneinternet.core.CapPresets
 import com.hsh.phoneinternet.core.CapUnit
+import com.hsh.phoneinternet.core.EssentialSystemServices
 import com.hsh.phoneinternet.core.formatAmount
 import com.hsh.phoneinternet.core.formatBytes
 import com.hsh.phoneinternet.data.AppEntry
@@ -99,6 +100,7 @@ fun HomeScreen(
                 ui = ui,
                 onToggleEnabled = viewModel::requestEnabled,
                 onTogglePauseOnWifi = viewModel::setPauseOnWifi,
+                onToggleAutoAllowSystem = viewModel::setAutoAllowSystemNetwork,
             )
             Spacer(Modifier.height(12.dp))
             TabRow(selected = ui.tab, onSelect = viewModel::onTabChange)
@@ -165,6 +167,7 @@ private fun StatusCard(
     ui: UiState,
     onToggleEnabled: (Boolean) -> Unit,
     onTogglePauseOnWifi: (Boolean) -> Unit,
+    onToggleAutoAllowSystem: (Boolean) -> Unit,
 ) {
     val status = ui.vpn
     val active = status.running && status.decision?.state == "active"
@@ -197,7 +200,8 @@ private fun StatusCard(
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "허용 앱 ${ui.selected.size}개 · 나머지 앱은 모바일 데이터 차단",
+                text = "허용 앱 ${ui.selected.size}개 · 나머지 앱은 모바일 데이터 차단" +
+                    if (ui.autoAllowSystemNetwork) " · 시스템 연결 서비스는 자동 허용" else "",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 13.sp,
             )
@@ -235,6 +239,24 @@ private fun StatusCard(
                     )
                 }
                 Switch(checked = ui.pauseOnWifi, onCheckedChange = onTogglePauseOnWifi)
+            }
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("인터넷 유지용 최소 시스템 서비스 자동 허용", fontSize = 14.sp)
+                    Text(
+                        "Google Play 서비스·NetworkStack 등 기본 연결 서비스가 같이 통과해야 " +
+                            "고른 앱도 인터넷이 돼요. 설치된 것만 자동으로 넣어요.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = ui.autoAllowSystemNetwork,
+                    onCheckedChange = onToggleAutoAllowSystem,
+                )
             }
         }
     }
@@ -538,6 +560,40 @@ private fun DiagnosticsTab(ui: UiState, onRefresh: () -> Unit, onClear: () -> Un
                     status.disallowed.take(10).forEach { pkg ->
                         Text("· ${labelOf(ui, pkg)} ($pkg)", fontSize = 12.sp)
                     }
+                }
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                Spacer(Modifier.height(10.dp))
+                Text("자동 허용된 시스템 서비스", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                if (!ui.autoAllowSystemNetwork) {
+                    Text(
+                        "설정에서 꺼 두었어요. (인터넷 유지용 최소 시스템 서비스 자동 허용)",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else if (status.autoBypassed.isEmpty()) {
+                    Text(
+                        "아직 터널이 만들어지지 않았거나, 해당 서비스가 설치되어 있지 않아요.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Text(
+                        "제외됨 ${status.autoBypassed.size}개 · 설치된 것만 자동으로 넣었어요",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    status.autoBypassed.forEach { pkg ->
+                        Text(
+                            "· ${EssentialSystemServices.labelOf(pkg)} ($pkg)",
+                            fontSize = 12.sp,
+                        )
+                    }
+                    Text(
+                        "Play 스토어(com.android.vending)와 나머지 앱은 계속 막혀요.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 if (status.failed.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))

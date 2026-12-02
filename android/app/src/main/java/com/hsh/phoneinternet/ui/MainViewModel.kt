@@ -43,6 +43,8 @@ data class UiState(
     val showSystem: Boolean = false,
     val enabled: Boolean = false,
     val pauseOnWifi: Boolean = true,
+    /** 인터넷 유지용 최소 시스템 서비스 자동 허용(기본 켜짐). */
+    val autoAllowSystemNetwork: Boolean = SettingsStore.DEFAULT_AUTO_ALLOW_SYSTEM_NETWORK,
     val capPeriod: CapPeriod = CapPeriod.MONTHLY,
     val capUnit: CapUnit = CapUnit.GB,
     val capAmountText: String = "5",
@@ -92,6 +94,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _ui.value = _ui.value.copy(
             enabled = settings.enabled,
             pauseOnWifi = settings.pauseOnWifi,
+            autoAllowSystemNetwork = settings.autoAllowSystemNetwork,
             selected = settings.allowlist,
             cap = settings.cap,
             capPeriod = settings.cap?.period ?: CapPeriod.MONTHLY,
@@ -228,6 +231,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         store.pauseOnWifi = pause
         NativeCore.setPauseOnWifi(pause)
         _ui.value = _ui.value.copy(pauseOnWifi = pause)
+        if (store.enabled) AllowlistVpnService.refresh(getApplication())
+    }
+
+    /**
+     * 인터넷 유지용 최소 시스템 서비스 자동 허용 켜기/끄기.
+     *
+     * 켜 두면 Google Play 서비스·NetworkStack 처럼 허용한 앱이 인터넷을 쓰는 데
+     * 필요한 시스템 연결 서비스가 VPN에서 함께 빠진다. 끄면 모두 다시 막힌다.
+     * 방화벽이 켜져 있으면 즉시 서비스에 알려 터널을 다시 만든다.
+     */
+    fun setAutoAllowSystemNetwork(allow: Boolean) {
+        store.autoAllowSystemNetwork = allow
+        _ui.value = _ui.value.copy(
+            autoAllowSystemNetwork = allow,
+            message = if (allow) {
+                "인터넷 유지용 시스템 서비스를 함께 허용했어요."
+            } else {
+                "시스템 서비스 자동 허용을 껐어요. 허용한 앱이 인터넷을 못 쓸 수 있어요."
+            },
+        )
         if (store.enabled) AllowlistVpnService.refresh(getApplication())
     }
 

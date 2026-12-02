@@ -11,6 +11,8 @@ data class AppSettings(
     val pauseOnWifi: Boolean,
     val allowlist: Set<String>,
     val cap: DataCap?,
+    /** 인터넷 유지용 최소 시스템 서비스 자동 허용(기본 켜짐). */
+    val autoAllowSystemNetwork: Boolean = SettingsStore.DEFAULT_AUTO_ALLOW_SYSTEM_NETWORK,
 )
 
 /**
@@ -30,6 +32,16 @@ class SettingsStore(context: Context) {
     var pauseOnWifi: Boolean
         get() = prefs.getBoolean(KEY_PAUSE_WIFI, true)
         set(value) = prefs.edit().putBoolean(KEY_PAUSE_WIFI, value).apply()
+
+    /**
+     * 인터넷 유지용 최소 시스템 서비스 자동 허용. 기본값은 **켜짐**이다.
+     *
+     * 꺼져 있던 적이 없으면(저장된 값이 없으면) true를 돌려주므로,
+     * 기존 사용자도 v2.0.1로 올리면 자동으로 켜진 상태가 된다.
+     */
+    var autoAllowSystemNetwork: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_ALLOW_SYSTEM, DEFAULT_AUTO_ALLOW_SYSTEM_NETWORK)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_ALLOW_SYSTEM, value).apply()
 
     var allowlist: Set<String>
         get() = prefs.getString(KEY_ALLOWLIST, "")
@@ -66,6 +78,7 @@ class SettingsStore(context: Context) {
         pauseOnWifi = pauseOnWifi,
         allowlist = allowlist,
         cap = cap,
+        autoAllowSystemNetwork = autoAllowSystemNetwork,
     )
 
     fun togglePackage(packageName: String): Boolean {
@@ -76,9 +89,13 @@ class SettingsStore(context: Context) {
     }
 
     companion object {
+        /** 자동 허용 기본값: 켜짐. */
+        const val DEFAULT_AUTO_ALLOW_SYSTEM_NETWORK = true
+
         private const val PREFS = "phone_internet_settings"
         private const val KEY_ENABLED = "enabled"
         private const val KEY_PAUSE_WIFI = "pause_on_wifi"
+        private const val KEY_AUTO_ALLOW_SYSTEM = "auto_allow_system_network"
         private const val KEY_ALLOWLIST = "allowlist_csv"
         private const val KEY_CAP_SET = "cap_set"
         private const val KEY_CAP_PERIOD = "cap_period"

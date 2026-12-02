@@ -11,6 +11,10 @@ data class VpnStatus(
     val decision: FirewallDecision? = null,
     val allowedCount: Int = 0,
     val disallowed: List<String> = emptyList(),
+    /** 자동 허용 설정으로 VPN에서 빼 준 시스템 서비스(설치된 것만). */
+    val autoBypassed: List<String> = emptyList(),
+    /** 지금 다시 만든 터널에 자동 허용이 적용됐는지. */
+    val autoAllowSystemNetwork: Boolean = false,
     val failed: Map<String, String> = emptyMap(),
     val error: String? = null,
     val networkLabel: String = "",

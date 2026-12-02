@@ -21,6 +21,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.hsh.phoneinternet.MainActivity
 import com.hsh.phoneinternet.R
+import com.hsh.phoneinternet.core.EssentialSystemServices
 import com.hsh.phoneinternet.core.NativeCore
 import com.hsh.phoneinternet.core.TunnelSync
 import com.hsh.phoneinternet.data.SettingsStore
@@ -52,6 +53,7 @@ class AllowlistVpnService : VpnService() {
     private var tunnel: ParcelFileDescriptor? = null
     private var establishedFor: List<String> = emptyList()
     private var disallowed: List<String> = emptyList()
+    private var autoBypassed: List<String> = emptyList()
     private var disallowedFailed: Map<String, String> = emptyMap()
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -136,6 +138,7 @@ class AllowlistVpnService : VpnService() {
                     stateLabel = decision.stateLabel,
                     decision = decision,
                     allowedCount = allowedCount,
+                    autoAllowSystemNetwork = settings.autoAllowSystemNetwork,
                     error = null,
                 )
             }
@@ -168,6 +171,7 @@ class AllowlistVpnService : VpnService() {
                     stateLabel = decision.stateLabel,
                     decision = decision,
                     allowedCount = allowedCount,
+                    autoAllowSystemNetwork = settings.autoAllowSystemNetwork,
                     error = null,
                     networkLabel = networkKind.label,
                 )
@@ -177,11 +181,22 @@ class AllowlistVpnService : VpnService() {
         }
 
         val desired = TunnelSync.desired(settings.allowlist)
-        val needsRebuild = tunnel == null || TunnelSync.needsRebuild(establishedFor, desired)
-        Log.i(TAG, "applySettings desired=$desired establishedFor=$establishedFor rebuild=$needsRebuild")
+        // 인터넷 유지용 시스템 서비스는 "설치된 것만" 고른다. 설치 안 된 것은 조용히 빠진다.
+        val systemDesired = EssentialSystemServices.resolve(
+            settings.autoAllowSystemNetwork,
+        ) { appsRepository.isInstalled(it) }
+        // 터널이 실제로 무엇을 빼고 만들어졌는지는 이 **전체 목록**으로 비교한다.
+        // 그래야 자동 허용 스위치를 껐다 켜도 터널이 다시 만들어진다.
+        val effective = TunnelSync.effective(desired, systemDesired)
+        val needsRebuild = tunnel == null || TunnelSync.needsRebuild(establishedFor, effective)
+        Log.i(
+            TAG,
+            "applySettings desired=$desired system=$systemDesired effective=$effective " +
+                "establishedFor=$establishedFor rebuild=$needsRebuild",
+        )
 
         if (needsRebuild) {
-            rebuildTunnel(desired, decision, networkKind)
+            rebuildTunnel(desired, systemDesired, settings.autoAllowSystemNetwork, decision, networkKind)
         } else {
             applyUnderlyingNetworks()
             VpnState.update {
@@ -191,6 +206,8 @@ class AllowlistVpnService : VpnService() {
                     decision = decision,
                     allowedCount = allowedCount,
                     disallowed = disallowed,
+                    autoBypassed = autoBypassed,
+                    autoAllowSystemNetwork = settings.autoAllowSystemNetwork,
                     failed = disallowedFailed,
                     error = null,
                     networkLabel = networkKind.label,
@@ -201,10 +218,15 @@ class AllowlistVpnService : VpnService() {
     }
 
     private fun rebuildTunnel(
-        desired: List<String>,
+        desiredUsers: List<String>,
+        desiredSystem: List<String>,
+        autoAllow: Boolean,
         decision: com.hsh.phoneinternet.core.FirewallDecision,
         networkKind: com.hsh.phoneinternet.data.NetworkInfo,
     ) {
+        // 원하는 전체 목록(사용자 앱 + 자동 허용 시스템 서비스).
+        // 이 전체 목록으로 "무엇을 빼고 터널을 만들었는지"를 비교한다.
+        val desired = TunnelSync.effective(desiredUsers, desiredSystem)
         closeTunnel("터널 재구성")
 
         val builder = Builder()
@@ -226,10 +248,12 @@ class AllowlistVpnService : VpnService() {
         }
 
         val added = mutableListOf<String>()
+        val autoAdded = mutableListOf<String>()
         val failed = linkedMapOf<String, String>()
 
-        // 1) 허용한 앱들 → VPN에서 제외 (이 앱들만 데이터를 쓴다)
-        for (packageName in desired) {
+        // 1) 사용자가 고른 앱들 → VPN에서 제외 (이 앱들만 데이터를 쓴다)
+        //    실패는 숨기지 않고 진단 화면에 보여 준다.
+        for (packageName in desiredUsers) {
             if (!appsRepository.isInstalled(packageName)) {
                 failed[packageName] = "설치되어 있지 않음"
                 continue
@@ -244,12 +268,29 @@ class AllowlistVpnService : VpnService() {
             }
         }
 
-        // 2) 이 앱 자신도 제외 (자기 트래픽이 TUN으로 들어와 막히면 진단/통계가 이상해진다)
-        if (packageName !in added) {
+        // 2) 인터넷 유지용 시스템 서비스 → VPN에서 제외 (설치된 것만, 실패는 조용히 넘어감)
+        for (packageName in desiredSystem) {
+            if (packageName in added || packageName in autoAdded) continue
+            if (!appsRepository.isInstalled(packageName)) {
+                // 설치되지 않은 패키지는 오류가 아니므로 조용히 건너뛴다.
+                Log.d(TAG, "자동 허용 건너뜀(미설치): $packageName")
+                continue
+            }
+            try {
+                builder.addDisallowedApplication(packageName)
+                autoAdded += packageName
+            } catch (error: Throwable) {
+                // 시스템 패키지는 사용자 앱이 아니므로 오류로 보고하지 않고 로그만 남긴다.
+                Log.w(TAG, "자동 허용 실패(무시): $packageName", error)
+            }
+        }
+
+        // 3) 이 앱 자신도 제외 (자기 트래픽이 TUN으로 들어와 막히면 진단/통계가 이상해진다)
+        if (packageName !in added && packageName !in autoAdded) {
             runCatching { builder.addDisallowedApplication(packageName) }
         }
 
-        Log.i(TAG, "addDisallowed ok=$added failed=$failed")
+        Log.i(TAG, "addDisallowed user=$added auto=$autoAdded failed=$failed")
 
         val descriptor = try {
             builder.establish()
@@ -264,20 +305,23 @@ class AllowlistVpnService : VpnService() {
                     running = false,
                     stateLabel = "오류",
                     decision = decision,
-                    allowedCount = desired.size,
+                    allowedCount = desiredUsers.size,
                     disallowed = added,
+                    autoBypassed = autoAdded,
+                    autoAllowSystemNetwork = autoAllow,
                     failed = failed,
                     error = "VPN 터널을 만들지 못했어요. 다른 VPN 앱이 켜져 있으면 끄고 다시 시도해 주세요.",
                     networkLabel = networkKind.label,
                 )
             }
-            updateNotification("오류", desired.size)
+            updateNotification("오류", desiredUsers.size)
             return
         }
 
         tunnel = descriptor
         establishedFor = desired
         disallowed = added
+        autoBypassed = autoAdded
         disallowedFailed = failed
 
         val result = NativeCore.startTunnel(descriptor.fd)
@@ -289,14 +333,16 @@ class AllowlistVpnService : VpnService() {
                     running = false,
                     stateLabel = "오류",
                     decision = decision,
-                    allowedCount = desired.size,
+                    allowedCount = desiredUsers.size,
                     disallowed = added,
+                    autoBypassed = autoAdded,
+                    autoAllowSystemNetwork = autoAllow,
                     failed = failed,
                     error = "차단 엔진을 시작하지 못했어요 (code=$result).",
                     networkLabel = networkKind.label,
                 )
             }
-            updateNotification("오류", desired.size)
+            updateNotification("오류", desiredUsers.size)
             return
         }
 
@@ -308,14 +354,16 @@ class AllowlistVpnService : VpnService() {
                 running = true,
                 stateLabel = decision.stateLabel,
                 decision = decision,
-                allowedCount = desired.size,
+                allowedCount = desiredUsers.size,
                 disallowed = added,
+                autoBypassed = autoAdded,
+                autoAllowSystemNetwork = autoAllow,
                 failed = failed,
                 error = if (failed.isEmpty()) null else "VPN에서 제외하지 못한 앱: ${failed.keys.joinToString()}",
                 networkLabel = networkKind.label,
             )
         }
-        updateNotification(decision.stateLabel, desired.size)
+        updateNotification(decision.stateLabel, desiredUsers.size)
     }
 
     private fun closeTunnel(reason: String) {
@@ -326,6 +374,10 @@ class AllowlistVpnService : VpnService() {
         runCatching { tunnel?.close() }
         tunnel = null
         establishedFor = emptyList()
+        // 닫힌 뒤에는 진단 화면에 "제외됨"이 남아 있으면 안 된다.
+        disallowed = emptyList()
+        autoBypassed = emptyList()
+        disallowedFailed = emptyMap()
     }
 
     private fun applyUnderlyingNetworks() {

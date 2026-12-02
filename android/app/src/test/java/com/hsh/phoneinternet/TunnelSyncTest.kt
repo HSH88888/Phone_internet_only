@@ -33,6 +33,39 @@ class TunnelSyncTest {
     }
 
     @Test
+    fun effectiveMergesUserAppsAndSystemServices() {
+        val user = TunnelSync.desired(setOf("com.pickle.android"))
+        val system = listOf("com.android.networkstack", "com.google.android.gms")
+        assertEquals(
+            listOf("com.android.networkstack", "com.google.android.gms", "com.pickle.android"),
+            TunnelSync.effective(user, system),
+        )
+        // 자동 허용이 꺼져 있으면 사용자 앱만 남는다.
+        assertEquals(user, TunnelSync.effective(user, emptyList()))
+        // 겹치는 패키지는 한 번만.
+        assertEquals(
+            listOf("com.google.android.gms"),
+            TunnelSync.effective(listOf("com.google.android.gms"), listOf("com.google.android.gms")),
+        )
+    }
+
+    /**
+     * 자동 허용 스위치를 껐다 켜면 터널을 다시 만들어야 한다.
+     * (establishedFor 를 사용자 앱만으로 비교하면 스위치 변경이 반영되지 않는다.)
+     */
+    @Test
+    fun rebuildWhenAutoAllowToggles() {
+        val user = TunnelSync.desired(setOf("com.pickle.android"))
+        val system = listOf("com.google.android.gms")
+        val establishedWith = TunnelSync.effective(user, system)
+        val establishedWithout = TunnelSync.effective(user, emptyList())
+
+        assertTrue(TunnelSync.needsRebuild(establishedWith, establishedWithout))
+        assertTrue(TunnelSync.needsRebuild(establishedWithout, establishedWith))
+        assertFalse(TunnelSync.needsRebuild(establishedWith, TunnelSync.effective(user, system)))
+    }
+
+    @Test
     fun reportsAddedAndRemoved() {
         val established = listOf("com.a.app", "com.b.app")
         val desired = listOf("com.b.app", "com.pickle.android")

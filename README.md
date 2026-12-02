@@ -1,10 +1,11 @@
-# 한앱 데이터 v2.0.0 — 순수 러스트 엔진 + 최소 안드로이드 껍데기
+# 한앱 데이터 v2.0.1 — 순수 러스트 엔진 + 최소 안드로이드 껍데기
 
 휴대폰에서 **내가 고른 여러 앱만** 모바일 데이터를 쓰게 하고, 나머지 앱은 데이터를 막는 앱입니다.
 데이터 한도를 **한 달 기준(기본)** 또는 **하루 기준**으로 정하고, **MB/GB** 로 용량을 고를 수 있으며,
 지금까지 쓴 양과 남은 양을 보여 줍니다.
 
-v2.0.0은 처음부터 다시 만든 버전입니다.
+v2.0.0은 처음부터 다시 만든 버전이고, **v2.0.1**은 앱 하나만 골라도 그 앱이 인터넷을 쓸 수 있도록
+**인터넷 유지용 최소 시스템 서비스 자동 허용**(기본 켜짐)을 더한 버전입니다.
 
 - **엔진은 100% 순수 러스트** (`rust-engine/`, 외부 크레이트 **0개**, `std`만 사용)
 - **안드로이드 쪽은 OS가 요구하는 최소한의 껍데기** (`android/`, Kotlin + Jetpack Compose)
@@ -30,6 +31,7 @@ android/                     최소 껍데기 (Kotlin + Compose)
     core/NativeCore.kt       안전한 호출 래퍼(엔진이 없어도 앱이 죽지 않음)
     core/CapModel.kt         한도 모델 + 입력 검증 + 미리보기 계산
     core/TunnelSync.kt       "터널을 다시 만들어야 하나" 판단(정렬된 집합 비교)
+    core/EssentialSystemServices.kt  자동 허용할 시스템 연결 서비스 9개 목록
     core/KeyValue.kt         엔진의 key=value 결과·패킷 흐름 파싱
     data/SettingsStore.kt    설정 저장(허용 목록, 한도, 스위치)
     data/InstalledAppsRepository.kt  설치된 앱 목록
@@ -73,6 +75,43 @@ android/                     최소 껍데기 (Kotlin + Compose)
    → 허용한 앱의 패킷이 보이면 "VPN 제외가 실제로 안 먹었다"는 것을 바로 알 수 있다.
 6. **허용 앱이 0개면 터널을 만들지 않는다**(모든 앱이 막히는 사고 방지).
 
+### v2.0.1 — 필수 시스템 네트워크 서비스 자동 허용 (기본 켜짐)
+
+앱 하나만 골라 쓰려 해도, 그 앱이 인터넷을 쓰려면 **구글 플레이 서비스·NetworkStack·WebView** 같은
+시스템 연결 서비스가 같이 통신해야 합니다. 이들이 TUN으로 들어와 버려지면 허용한 앱까지
+"인터넷 없음"처럼 보이거나 로그인·푸시·다운로드가 실패합니다(삼성 One UI에서 특히).
+
+그래서 v2.0.1부터는 아래 패키지 중 **기기에 설치된 것만** 골라 `addDisallowedApplication`(VPN 제외)에
+자동으로 넣습니다. 설정 화면의 **"인터넷 유지용 최소 시스템 서비스 자동 허용"** 스위치로 끌 수 있고,
+**기본값은 켜짐**입니다.
+
+| 패키지 | 역할 |
+| --- | --- |
+| `com.google.android.gms` | Google Play 서비스 |
+| `com.google.android.gsf` | Google 서비스 프레임워크 |
+| `com.android.networkstack` | NetworkStack |
+| `com.google.android.networkstack` | Google NetworkStack |
+| `com.android.captiveportallogin` | Captive Portal 로그인 |
+| `com.google.android.captiveportallogin` | Google Captive Portal 로그인 |
+| `com.android.providers.downloads` | 다운로드 관리자 |
+| `com.google.android.webview` | Android System WebView |
+| `com.android.webview` | WebView |
+
+- **설치되지 않은 패키지는 조용히 건너뜁니다.** 오류로 보고하지 않습니다(제외 실패 목록에도 넣지 않음).
+- **`com.android.vending`(Play 스토어)과 나머지 사용자 앱은 그대로 막힙니다.** 사용자가 직접 고른 앱만 예외입니다.
+- 터널이 "무엇을 빼고 만들어졌는지"는 **사용자 앱 + 자동 허용 시스템 서비스 전체 목록**으로 비교합니다.
+  그래서 스위치를 껐다 켜도 그 자리에서 터널이 다시 만들어집니다(`TunnelSync.effective` + `needsRebuild`).
+- **진단** 탭에 "자동 허용된 시스템 서비스"로 실제 제외된 패키지가 표시됩니다.
+
+#### TUN fd 소유권 (v2.0.1에서 다시 확인)
+
+- fd는 Android `ParcelFileDescriptor`가 소유합니다. 러스트 루프는 `ManuallyDrop<File>` 로 감싸
+  **절대 fd를 닫지 않고**, `read`/`poll` 만 합니다(`packet.rs`).
+- 터널을 닫을 때는 `NativeCore.stopTunnel()`(루프 정지 + 스레드 join, poll 타임아웃 250ms)을 **먼저** 부르고
+  그다음 `ParcelFileDescriptor.close()` 를 부릅니다. 그래서 이중 close도, 닫힌 fd를 읽는 일도 없습니다.
+- 이 규칙은 유닛 테스트 `packet::tests::tun_loop_does_not_close_the_fd` 로 고정했습니다
+  (루프가 끝난 뒤 `fcntl(F_GETFL)` 이 성공해야 통과).
+
 ---
 
 ## 3. 데이터 한도 (한 달 / 하루, MB / GB)
@@ -93,7 +132,7 @@ android/                     최소 껍데기 (Kotlin + Compose)
 
 ```bash
 cd rust-engine
-cargo test                      # 유닛 테스트 54개
+cargo test                      # 유닛 테스트 55개
 ANDROID_NDK_HOME=/path/to/ndk ./build-android.sh   # arm64-v8a, armeabi-v7a, x86_64
 ```
 
@@ -104,7 +143,7 @@ ANDROID_NDK_HOME=/path/to/ndk ./build-android.sh   # arm64-v8a, armeabi-v7a, x86
 
 ```bash
 cd android
-./gradlew testDebugUnitTest     # Kotlin 유닛 테스트
+./gradlew testDebugUnitTest     # Kotlin 유닛 테스트 34개
 ./gradlew assembleDebug         # app/build/outputs/apk/debug/app-debug.apk
 ```
 
@@ -115,7 +154,9 @@ cd android
 1. 앱을 열고 **허용 앱** 탭에서 데이터를 쓰게 할 앱을 여러 개 체크
 2. **데이터 한도** 탭에서 `한 달`/`하루`, `MB`/`GB` 를 고르고 용량 선택(또는 직접 입력) 후 저장
 3. 위쪽 스위치를 켜면 VPN 권한을 묻고, 허용한 앱만 데이터를 씁니다
-4. **진단** 탭에서 VPN에서 제외된 앱, 제외 실패한 앱, 막힌 패킷과 그 주인 앱을 확인
+4. 위쪽 **인터넷 유지용 최소 시스템 서비스 자동 허용** 스위치를 확인
+   (기본 켜짐 — 앱 하나만 골라도 인터넷이 되게 하려면 켜 두세요)
+5. **진단** 탭에서 VPN에서 제외된 앱·자동 허용된 시스템 서비스, 제외 실패한 앱, 막힌 패킷과 그 주인 앱을 확인
 
 와이파이에서는 멈추기: 켜 두면 와이파이에 연결된 동안 차단이 잠시 풀리고, 모바일로 돌아오면 자동으로 다시 켜집니다.
 
