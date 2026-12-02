@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -319,6 +321,7 @@ private fun initialColor(packageName: String): Color {
     return palette[Math.floorMod(packageName.hashCode(), palette.size)]
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CapTab(
     ui: UiState,
@@ -371,7 +374,7 @@ private fun CapTab(
                     }
                 }
                 Spacer(Modifier.height(12.dp))
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
