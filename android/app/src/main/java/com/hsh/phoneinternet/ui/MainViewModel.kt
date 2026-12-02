@@ -56,6 +56,7 @@ data class UiState(
     val stats: Map<String, String> = emptyMap(),
     val message: String? = null,
     val nativeVersion: String = "?",
+    val nativeAvailable: Boolean = true,
     val tab: Int = 0,
     val labels: Map<String, String> = emptyMap(),
 ) {
@@ -97,6 +98,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             capUnit = settings.cap?.unit ?: CapUnit.GB,
             capAmountText = settings.cap?.let { trimNumber(it.amount) } ?: "5",
             nativeVersion = NativeCore.version,
+            nativeAvailable = NativeCore.available,
         )
 
         loadApps()

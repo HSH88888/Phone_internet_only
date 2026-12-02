@@ -210,6 +210,14 @@ private fun StatusCard(
                     fontSize = 13.sp,
                 )
             }
+            if (!ui.nativeAvailable) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "차단 엔진(.so)을 불러오지 못했어요. 앱을 다시 설치해 주세요.",
+                    color = MaterialTheme.colorScheme.error,
+                    fontSize = 13.sp,
+                )
+            }
             status.error?.let {
                 Spacer(Modifier.height(6.dp))
                 Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)

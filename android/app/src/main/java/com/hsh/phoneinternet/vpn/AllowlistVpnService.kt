@@ -106,6 +106,18 @@ class AllowlistVpnService : VpnService() {
     // ------------------------------------------------------------------
 
     private fun applySettings() {
+        if (!NativeCore.available) {
+            // .so 로딩 실패는 "차단이 안 되는" 것처럼 보이므로 숨기지 않고 알린다.
+            VpnState.update {
+                it.copy(
+                    running = false,
+                    stateLabel = "엔진 오류",
+                    error = "차단 엔진(.so)을 불러오지 못했어요. 앱을 다시 설치해 주세요.",
+                )
+            }
+            updateNotification("엔진 오류", 0)
+            return
+        }
         val settings = settingsStore.read()
         NativeCore.setPauseOnWifi(settings.pauseOnWifi)
         NativeCore.setEnabled(settings.enabled)
