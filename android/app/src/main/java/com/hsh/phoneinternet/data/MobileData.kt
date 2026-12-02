@@ -1,5 +1,6 @@
 package com.hsh.phoneinternet.data
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -17,8 +18,14 @@ object MobileData {
     /**
      * 모바일 데이터 상태.
      *
+     * `TelephonyManager.isDataEnabled` 은 `READ_PHONE_STATE`(또는 통신사 권한)를 요구하도록
+     * 표시되어 있지만, 이 앱은 그 권한을 **요청하지 않는다**. 권한이 없으면 예외가 나고
+     * ([runCatching] 이 삼킨 뒤) 권한이 필요 없는 `Settings.Global` 값으로 판단한다.
+     * 그래서 lint 의 MissingPermission 을 의도적으로 억제한다.
+     *
      * @return true=켜짐, false=꺼짐, null=확인할 수 없음(비행기 모드 등으로 값을 못 읽음)
      */
+    @SuppressLint("MissingPermission")
     fun isEnabled(context: Context): Boolean? {
         // 1) Android 13(API 33)+ : TelephonyManager.isDataEnabled() — 권한 없이 쓸 수 있다.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
