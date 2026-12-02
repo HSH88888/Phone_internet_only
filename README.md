@@ -75,11 +75,11 @@
 
 ```bash
 # JDK 17, Android SDK(platform 36 · build-tools 36.0.0) 필요
-./gradlew testDebugUnitTest   # 단위 테스트 29개
+./gradlew testDebugUnitTest   # 단위 테스트 36개
 ./gradlew assembleDebug       # app/build/outputs/apk/debug/app-debug.apk
 ```
 
-`testDebugUnitTest` 29개 전부 통과, `assembleDebug` 성공을 확인했습니다(JDK 17 · Android SDK 36 · build-tools 36.0.0 · Gradle 9.1.0).
+`testDebugUnitTest` 36개 전부 통과, `assembleDebug` 성공을 확인했습니다(JDK 17 · Android SDK 36 · build-tools 36.0.0 · Gradle 9.1.0).
 
 > GitHub Actions 워크플로(`.github/workflows/build.yml`)는 아직 저장소에 올리지 못했습니다.
 > 연결된 GitHub 앱에 `workflows` 권한이 없어 푸시가 거부되기 때문입니다. 필요하면 같은 세 단계를
