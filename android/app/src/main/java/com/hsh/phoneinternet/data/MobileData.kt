@@ -3,6 +3,7 @@ package com.hsh.phoneinternet.data
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
 import android.telephony.TelephonyManager
@@ -28,7 +29,11 @@ object MobileData {
     @SuppressLint("MissingPermission")
     fun isEnabled(context: Context): Boolean? {
         // 1) Android 13(API 33)+ : TelephonyManager.isDataEnabled() — 권한 없이 쓸 수 있다.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        //    통화/모바일 데이터 하드웨어가 없는 기기(태블릿·에뮬레이터)에서는 값이 의미 없어 건너뛴다.
+        val hasTelephony = runCatching {
+            context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
+        }.getOrDefault(false)
+        if (hasTelephony && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val viaTelephony = runCatching {
                 context.getSystemService(TelephonyManager::class.java)?.isDataEnabled
             }.getOrNull()
