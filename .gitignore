@@ -1,12 +1,18 @@
-.gradle/
-build/
-local.properties
+# Rust
+rust-engine/target/
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.kotlin/
 *.iml
 .idea/
-.DS_Store
-captures/
-.externalNativeBuild/
-.cxx/
 
-# 로컬 빌드 로그
-build*.log
+# 산출물
+*.apk
+*.aab
+
+# OS
+.DS_Store

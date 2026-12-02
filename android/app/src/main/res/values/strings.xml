@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">한앱 데이터</string>
+    <string name="notification_channel_name">데이터 차단 상태</string>
+    <string name="notification_channel_description">방화벽이 켜져 있는 동안 표시됩니다.</string>
+    <string name="notification_title">데이터 차단 중</string>
+    <string name="notification_stop">끄기</string>
+</resources>

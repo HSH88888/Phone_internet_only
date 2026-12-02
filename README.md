@@ -1,163 +1,131 @@
-# 한앱 데이터 · Phone_internet_only
+# 한앱 데이터 v2.0.0 — 순수 러스트 엔진 + 최소 안드로이드 껍데기
 
-폰의 **모바일 데이터 사용량을 세고**, **고른 앱 하나만 인터넷을 쓸 수 있게** 만드는 안드로이드 앱입니다.
-루팅 없이, 안드로이드 기본 `VpnService` 만으로 동작합니다.
+휴대폰에서 **내가 고른 여러 앱만** 모바일 데이터를 쓰게 하고, 나머지 앱은 데이터를 막는 앱입니다.
+데이터 한도를 **한 달 기준(기본)** 또는 **하루 기준**으로 정하고, **MB/GB** 로 용량을 고를 수 있으며,
+지금까지 쓴 양과 남은 양을 보여 줍니다.
 
-- Kotlin + Jetpack Compose (Material 3, 다크 테마)
-- `minSdk 26` · `targetSdk 36` · `compileSdk 36`
-- 패키지 `com.hsh.phoneinternet`
+v2.0.0은 처음부터 다시 만든 버전입니다.
 
----
-
-## 1. 무엇을 하나
-
-### (1) 데이터 사용량 카운트
-
-| 보여 주는 값 | 어디서 읽나 | 권한 |
-| --- | --- | --- |
-| 오늘 기기 전체 모바일 데이터 | `NetworkStatsManager.querySummaryForDevice` | 사용정보 접근 |
-| 오늘 · 이번 달 **고른 앱** 사용량 | `NetworkStatsManager.queryDetailsForUid` | 사용정보 접근 |
-| 이번 달 기기 전체 | `querySummaryForDevice` | 사용정보 접근 |
-| 앱을 연 뒤 모바일 사용량 | `TrafficStats.getMobileRxBytes/TxBytes` | 없음(즉시 동작) |
-| 앱을 연 뒤 앱 전체 통신량 | `TrafficStats.getUidRxBytes/TxBytes` | 없음 |
-
-- 하루 한도(예: `1.5 GB`)를 정하면 진행 막대와 남은 양을 보여 줍니다. 한도의 80%에서 주의, 100%에서 초과로 색이 바뀝니다.
-- 오늘/이번 달 구간은 **한국 시간 자정** 기준으로 계산하므로, 자정이 지나면 자동으로 새 날이 시작됩니다.
-- `사용정보 접근` 권한이 없어도 앱을 연 뒤의 세션 카운트(`TrafficStats`)는 바로 동작합니다.
-
-### (2) 앱 하나만 데이터 허용 (단일 앱 방화벽)
-
-1. 허용할 앱을 **하나** 고릅니다(설치된 앱 목록에서 검색해서 선택).
-2. `방화벽 켜기`를 누르면 시스템 VPN 확인 창이 한 번 뜨고, 허용하면 켜집니다.
-3. 그때부터:
-   - 고른 앱 → 정상적으로 모바일 데이터·Wi-Fi 사용
-   - **나머지 모든 앱 → 인터넷 차단**
-4. 알림의 `차단 중지` 버튼이나 앱 화면에서 바로 끌 수 있습니다.
-
-`Wi-Fi에 연결되면 잠시 멈춤`을 켜 두면 집·회사 Wi-Fi에서는 차단하지 않고, 모바일 데이터에서만 차단합니다.
+- **엔진은 100% 순수 러스트** (`rust-engine/`, 외부 크레이트 **0개**, `std`만 사용)
+- **안드로이드 쪽은 OS가 요구하는 최소한의 껍데기** (`android/`, Kotlin + Jetpack Compose)
 
 ---
 
-## 2. 화면
+## 1. 구조
 
-- **상태 카드** — 꺼짐 / 연결 준비 중 / 차단 중 / Wi-Fi라 잠시 멈춤, 허용된 앱 1개, 켜기·끄기 버튼
-- **사용량 카드** — 오늘 기기 전체, 앱별 오늘·이번 달, 앱을 연 뒤 세션
-- **하루 한도 카드** — MB/GB 입력, 진행 막대, 남은 양
-- **준비 상태 카드** — VPN 권한 / 사용정보 접근 / 알림 권한 체크리스트
-- **앱 고르기 화면** — 이름·패키지명 검색, 라디오 단일 선택
+```
+rust-engine/                 100% 순수 러스트 (Cargo.toml 의 [dependencies] 가 비어 있음)
+  src/lib.rs                 모듈 묶음, 엔진 버전
+  src/packet.rs              IPv4/IPv6 패킷 파서 + TUN fd 읽기/버리기 루프 + 최근 흐름 기록
+  src/allowlist.rs           여러 앱 허용 목록(BTreeSet) 추가/삭제/토글/전체삭제/검증/직렬화
+  src/usage.rs               한 달/하루 한도, MB/GB 환산, 사용률·상태·하루 권장량 계산
+  src/state.rs               방화벽 상태 기계(Off / Starting / Active / PausedOnWifi)
+  src/jni_bridge.rs          Android가 부르는 raw JNI C-ABI 함수 (jni 크레이트 없음)
+  src/log.rs                 liblog(__android_log_write) 직접 호출
+  build-android.sh           Android ABI 3종(.so) 빌드 → android/app/src/main/jniLibs
 
-폴드(펼친 화면·커버 화면)와 일반 폰 모두에서 내용 폭을 640dp 로 제한해 읽기 좋게 배치합니다.
+android/                     최소 껍데기 (Kotlin + Compose)
+  app/src/main/java/com/hsh/phoneinternet/
+    core/RustEngine.kt       JNI 선언 (엔진과 1:1)
+    core/NativeCore.kt       안전한 호출 래퍼(엔진이 없어도 앱이 죽지 않음)
+    core/CapModel.kt         한도 모델 + 입력 검증 + 미리보기 계산
+    core/TunnelSync.kt       "터널을 다시 만들어야 하나" 판단(정렬된 집합 비교)
+    core/KeyValue.kt         엔진의 key=value 결과·패킷 흐름 파싱
+    data/SettingsStore.kt    설정 저장(허용 목록, 한도, 스위치)
+    data/InstalledAppsRepository.kt  설치된 앱 목록
+    data/UsageRepository.kt  NetworkStatsManager + TrafficStats 사용량
+    vpn/AllowlistVpnService.kt  VpnService (핵심)
+    ui/…                     Compose 화면
+```
+
+`android/app/src/main/jniLibs/{arm64-v8a,armeabi-v7a,x86_64}/libphone_internet_core.so` 에
+미리 빌드한 엔진이 들어 있어서, 안드로이드 스튜디오에서는 그대로 빌드하면 됩니다.
 
 ---
 
-## 3. 권한
+## 2. 동작 원리 (허용한 앱이 막히지 않는 이유)
 
-| 권한 | 왜 필요한가 | 어떻게 허용하나 |
-| --- | --- | --- |
-| `PACKAGE_USAGE_STATS` | 앱별 데이터 사용량 읽기 | 앱의 `사용정보 접근 허용하기` → 설정 → **사용 정보 액세스**에서 이 앱 켜기 |
-| VPN (`BIND_VPN_SERVICE`) | 로컬 VPN 방화벽 | `방화벽 켜기` → 시스템 확인 창에서 **확인** |
-| `POST_NOTIFICATIONS` | 차단 중 상태 알림 | 앱의 `허용` 버튼 (안드로이드 13 이상) |
-| `QUERY_ALL_PACKAGES` | 앱 목록에 모든 앱 표시 | 설치 시 자동(일반 권한) |
+```
+사용자가 고른 앱  ── addDisallowedApplication ──▶ VPN을 우회해서 통신사 데이터 정상 사용
+나머지 앱        ── TUN으로 유입 ──▶ 러스트 엔진이 읽고 그대로 버림(= 차단)
+```
 
-> `PACKAGE_USAGE_STATS` 는 설정 화면에서만 켤 수 있는 특수 권한입니다. 앱이 대신 켜 줄 수 없습니다.
+- VPN은 `addRoute("0.0.0.0", 0)` 로 모든 흐름을 받되, **허용한 앱은 VPN 밖으로 내보냅니다.**
+- TUN으로 들어온 패킷은 "허용하지 않은 앱"의 것이므로 전달하지 않고 버립니다. 버리는 것이 곧 차단입니다.
+- **`addAllowedApplication` 은 절대 쓰지 않습니다.** 그것은 반대로 "그 앱만 VPN 안으로 끌어들이는" 것이어서,
+  엔진이 패킷을 버리면 허용한 앱이 오히려 인터넷이 안 됩니다.
+
+### v1.0에서 허용한 앱(예: 피클)까지 막히던 문제 — v2.0.0에서 고친 것
+
+1. **방향 수정**: 허용 앱을 `addDisallowedApplication`(VPN 제외)으로 넘긴다. (v1은 반대였을 가능성이 큼)
+2. **허용 목록이 바뀌면 즉시 터널 재구성**: 지금 터널이 만들어진 목록과 원하는 목록을 **정렬된 전체 집합**으로
+   비교하고, 하나라도 다르면 그 자리에서 터널을 다시 만든다. (`TunnelSync.needsRebuild`)
+   → 앱을 추가했는데 예전 목록으로 계속 막히는 일이 없다.
+3. **삼성 One UI / DNS 문제 방어**:
+   - VPN에 IPv4·IPv6 주소와 라우트를 모두 넣고 `allowFamily(AF_INET/AF_INET6)` 를 지정
+   - DNS 서버를 직접 지정(`1.1.1.1`, `8.8.8.8`, IPv6 DNS)해 "DNS 없는 VPN" 상태를 만들지 않음
+   - `setUnderlyingNetworks(실제 회선)` 로 인터넷 회선을 명시(없으면 시스템 기본)
+   - 네트워크가 바뀔 때마다(와이파이↔모바일) 자동으로 다시 적용
+4. **패키지 이름 그대로 사용**: 허용 목록은 앱 이름표가 아니라 **패키지 이름**으로 저장한다.
+   `NameNotFoundException` 이 나면 조용히 넘어가지 않고 **화면에 실패한 패키지와 이유를 표시**한다.
+5. **진단 화면**: TUN으로 실제 들어온 패킷을 프로토콜/주소/포트로 보여 주고,
+   `ConnectivityManager.getConnectionOwnerUid` 로 **어느 앱(패키지)의 패킷인지** 역추적한다.
+   → 허용한 앱의 패킷이 보이면 "VPN 제외가 실제로 안 먹었다"는 것을 바로 알 수 있다.
+6. **허용 앱이 0개면 터널을 만들지 않는다**(모든 앱이 막히는 사고 방지).
 
 ---
 
-## 4. 설치 · 빌드
+## 3. 데이터 한도 (한 달 / 하루, MB / GB)
 
-### APK 설치
+- 기준: **한 달(기본)** 또는 **하루** — 화면에서 토글
+- 용량: **MB / GB** 선택 + 프리셋(100·300·500 MB, 1·2·5·10·20·50 GB) + 직접 입력
+- 계산은 전부 러스트 엔진(`usage.rs`)이 한다.
+  - 월간: **이번 달** 모바일 사용량과 비교, `한도 ÷ 이번 달 일수` 로 하루 권장량, `남은 양 ÷ 남은 날` 로 하루 허용량
+  - 일간: **오늘** 모바일 사용량과 비교
+- 단위는 통신사 요금 기준과 같은 10진 단위(1 MB = 1,000,000 B, 1 GB = 1,000,000,000 B)
+- 상태: 여유(<70%) / 주의(≥70%) / 거의 다 씀(≥90%) / 한도 초과(≥100%)
 
-- 빌드해 둔 APK: `한앱-데이터-v1.0.0-debug.apk` (debug 서명 · `com.hsh.phoneinternet` v1.0.0 · minSdk 26)
-- 폰에서 설치할 때는 **출처를 알 수 없는 앱 설치**를 허용해 주세요.
-- 직접 빌드하려면 아래를 보세요.
+---
 
-### 직접 빌드
+## 4. 빌드
+
+### 러스트 엔진 (테스트 + Android 라이브러리)
 
 ```bash
-# JDK 17, Android SDK(platform 36 · build-tools 36.0.0) 필요
-./gradlew testDebugUnitTest   # 단위 테스트 36개
-./gradlew assembleDebug       # app/build/outputs/apk/debug/app-debug.apk
+cd rust-engine
+cargo test                      # 유닛 테스트 54개
+ANDROID_NDK_HOME=/path/to/ndk ./build-android.sh   # arm64-v8a, armeabi-v7a, x86_64
 ```
 
-`testDebugUnitTest` 36개 전부 통과, `assembleDebug` 성공을 확인했습니다(JDK 17 · Android SDK 36 · build-tools 36.0.0 · Gradle 9.1.0).
+`build-android.sh` 는 NDK의 clang 대신 Rust에 들어 있는 `rust-lld` 와 NDK sysroot 스텁만 사용합니다.
+(외부 크레이트가 없으므로 `cargo` 만 있으면 됩니다.)
 
-> GitHub Actions 워크플로(`.github/workflows/build.yml`)는 아직 저장소에 올리지 못했습니다.
-> 연결된 GitHub 앱에 `workflows` 권한이 없어 푸시가 거부되기 때문입니다. 필요하면 같은 세 단계를
-> 워크플로에 넣으면 됩니다 — 체크아웃 → JDK 17 → Android SDK 36 설치 → `./gradlew testDebugUnitTest assembleDebug` → APK 아티팩트 업로드.
+### 안드로이드 앱
+
+```bash
+cd android
+./gradlew testDebugUnitTest     # Kotlin 유닛 테스트
+./gradlew assembleDebug         # app/build/outputs/apk/debug/app-debug.apk
+```
 
 ---
 
-## 5. 동작 원리
+## 5. 사용
 
-### 사용량
+1. 앱을 열고 **허용 앱** 탭에서 데이터를 쓰게 할 앱을 여러 개 체크
+2. **데이터 한도** 탭에서 `한 달`/`하루`, `MB`/`GB` 를 고르고 용량 선택(또는 직접 입력) 후 저장
+3. 위쪽 스위치를 켜면 VPN 권한을 묻고, 허용한 앱만 데이터를 씁니다
+4. **진단** 탭에서 VPN에서 제외된 앱, 제외 실패한 앱, 막힌 패킷과 그 주인 앱을 확인
 
-- `NetworkStatsManager` 는 안드로이드가 통신사·앱별로 쌓아 두는 트래픽 원장입니다. `TYPE_MOBILE` 로 조회하면 Wi-Fi 는 빠지고 모바일 데이터만 나옵니다.
-- 버킷에는 `STATE_ALL` / `STATE_DEFAULT` / `STATE_FOREGROUND` 가 섞여 올 수 있습니다. 셋을 다 더하면 같은 트래픽을 두 번 세게 되므로, **가장 넓은 범위 하나만** 골라 더합니다(`UsageMath.totalBytes`).
-- `TrafficStats` 는 부팅 이후 누적값만 줍니다. 그래서 "앱을 연 뒤" 값은 화면을 열 때의 값을 기준점으로 잡고 빼서 보여 줍니다(`UsageMath.delta`). 카운터가 0부터 다시 쌓이면(재부팅) 현재 값을 그대로 씁니다.
-
-### 방화벽
-
-```
-[허용 앱]  ────────────────▶ 실제 인터넷 (모바일/Wi-Fi)
-[나머지 앱] ─▶ TUN 10.88.0.2 ─▶ (읽고 버림) ─▶ 나감
-```
-
-1. `VpnService.Builder` 로 TUN 주소 `10.88.0.2/32` 를 만들고 `0.0.0.0/0`, `::/0` 를 이 터널로 끌어옵니다(IPv6 는 기기에 따라 실패할 수 있어 따로 감쌉니다).
-2. `addDisallowedApplication(허용앱)` 으로 **허용 앱만 터널에서 제외**합니다 → 허용 앱은 VPN 을 거치지 않고 진짜 인터넷으로 나갑니다.
-3. 나머지 앱의 패킷은 TUN 으로 들어오고, 서비스는 그 패킷을 **읽어서 그냥 버립니다**. DNS 질의도 같이 버려지므로 사실상 인터넷이 막힙니다.
-4. 패킷을 되돌려 주지 않으므로 CPU·배터리 사용이 매우 적습니다. 터널 읽기는 `poll(2)` 500ms 대기로 돌아 유휴 시 잠들어 있습니다.
-5. 포그라운드 서비스(`specialUse`)로 돌아 시스템이 잘 죽이지 않으며, 알림에서 바로 끌 수 있습니다.
-6. `ConnectivityManager` 콜백으로 Wi-Fi 연결/해제를 감지해 `Wi-Fi에서는 멈춤` 설정을 즉시 반영합니다.
+와이파이에서는 멈추기: 켜 두면 와이파이에 연결된 동안 차단이 잠시 풀리고, 모바일로 돌아오면 자동으로 다시 켜집니다.
 
 ---
 
-## 6. 한계 (꼭 읽어 주세요)
+## 6. 제한 사항
 
-- **Wi-Fi 는 막지 않습니다.** 요청하신 "데이터"를 모바일 데이터로 해석해, VPN 라우팅은 모바일에서만 의미 있게 동작하도록 했습니다. Wi-Fi 까지 막으려면 `Wi-Fi에서도 차단` 옵션을 추가하면 됩니다.
-- **다른 VPN 앱과 동시에 켤 수 없습니다.** 안드로이드는 VPN 을 하나만 허용합니다. 켜면 상대가 꺼지거나 이 앱이 꺼집니다.
-- **`TrafficStats` 의 앱별 값은 모바일+Wi-Fi 합계**입니다. 안드로이드 API 가 앱별 모바일 전용 누적값을 주지 않습니다. 모바일만 보려면 `NetworkStatsManager` 값(오늘·이번 달)을 보세요.
-- **제조사·통신사에 따라 `NetworkStatsManager` 값이 비거나 0 으로 올 수 있습니다.** 권한이 있어도 기기가 원장을 안 쌓는 경우가 있습니다. 그때는 화면에 `-` 로 표시됩니다.
-- **한도는 알림이 아니라 표시**입니다. 한도를 넘어도 자동으로 차단하지 않습니다.
-- 시스템 앱·다른 VPN·일부 보안 앱은 터널을 우회할 수 있습니다. 방화벽은 "일반 앱의 인터넷"을 막는 용도입니다.
-- 재부팅 후 방화벽은 자동으로 켜지지 않습니다(켜려면 앱을 열어 다시 켜면 됩니다). `Always-on VPN` 으로 등록하면 시스템이 대신 켜 줄 수 있습니다.
-
----
-
-## 7. 코드 구조
-
-```
-app/src/main/java/com/hsh/phoneinternet/
-├── MainActivity.kt                 # Compose 진입점, VPN·알림·사용정보 권한 요청
-├── core/                           # 안드로이드에 기대지 않는 순수 계산(단위 테스트 대상)
-│   ├── Bytes.kt                    #   바이트 → KB/MB/GB 문자열
-│   ├── UsageMath.kt                #   세션 차이, NetworkStats 버킷 합산, 자정 구간
-│   ├── CapMath.kt                  #   하루 한도 파싱·비율·경고 단계
-│   ├── FirewallPolicy.kt           #   방화벽 상태 판단 규칙
-│   └── AppFilter.kt                #   앱 검색
-├── data/
-│   ├── SettingsStore.kt            # SharedPreferences(허용 앱·설정·서비스 상태)
-│   ├── UsageStatsRepository.kt     # NetworkStatsManager + TrafficStats
-│   └── InstalledAppsRepository.kt  # 설치 앱 목록·아이콘
-├── vpn/
-│   └── SingleAppVpnService.kt      # 로컬 VPN 방화벽(포그라운드 서비스)
-└── ui/
-    ├── MainViewModel.kt            # 상태(StateFlow)와 동작
-    ├── HomeScreen.kt               # 메인 화면 + 앱 고르기 화면
-    └── theme/Theme.kt              # 다크 테마
-```
-
-### 테스트
-
-`./gradlew testDebugUnitTest` 로 아래를 검증합니다.
-
-- `BytesTest` — 0/음수, B·KB·MB·GB 경계, 소수 자릿수, 입력칸 숫자
-- `UsageMathTest` — 세션 차이, 카운터 리셋, 버킷 이중 계산 방지, 한국 시간 자정·월초
-- `CapMathTest` — MB/GB 입력 파싱, 0·오류 입력, 비율 클램프, 주의/초과 단계, 남은 양
-- `AppFilterTest` — 한글·영문 대소문자·패키지명 검색
-- `FirewallPolicyTest` — 꺼짐/준비 중/차단 중/Wi-Fi 멈춤, Wi-Fi 판단, 허용 앱 교체, 켤 수 있는 조건
-
----
-
-## 8. 라이선스
-
-개인용 프로젝트입니다. 자유롭게 쓰세요.
+- 실제 휴대폰에서 자동 테스트를 돌릴 수는 없어서, APK는 **빌드·유닛 테스트까지만 검증**했습니다.
+  (JNI 경계는 호스트 JVM에 `.so`를 직접 올려 24개 함수를 모두 호출해 검증했습니다.)
+- 사용량은 `NetworkStatsManager` 기준이며, 제조사/통신사에 따라 집계 시점이 몇 분 늦을 수 있습니다.
+  사용 정보 접근 권한이 없으면 `TrafficStats`(부팅 후 누적)로 대체합니다.
+- 시스템 앱·다른 사용자 프로필(업무 프로필) 앱은 VPN 제외가 되지 않을 수 있습니다. 진단 탭에 표시됩니다.
+- 이 앱과 **다른 VPN 앱을 동시에** 켤 수는 없습니다(안드로이드 제약).
