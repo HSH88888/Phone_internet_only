@@ -245,4 +245,25 @@ mod tests {
         assert!(line.contains("state=starting"));
         assert!(line.contains("tunnel_needed=true"));
     }
+
+    /// `to_line()` 은 `;` 로 이어진 **한 줄**이다. Kotlin 파서가 이 모양을 읽는다.
+    /// (v2.0.2: `;` 로 나누지 못해 UI에 원문이 그대로 보이던 버그를 양쪽에서 고정한다)
+    #[test]
+    fn to_line_is_semicolon_separated_pairs() {
+        let line = decide(FirewallSettings::new(true, false, 2), NetworkKind::Cellular).to_line();
+        assert!(!line.contains('\n'));
+        let pairs: Vec<(&str, &str)> = line
+            .split(';')
+            .map(|pair| pair.split_once('=').expect("key=value"))
+            .collect();
+        assert_eq!(
+            pairs,
+            vec![
+                ("state", "active"),
+                ("tunnel_needed", "true"),
+                ("state_label", "차단 중"),
+                ("reason", "허용 앱만 데이터 사용"),
+            ]
+        );
+    }
 }

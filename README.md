@@ -1,11 +1,12 @@
-# 한앱 데이터 v2.0.1 — 순수 러스트 엔진 + 최소 안드로이드 껍데기
+# 한앱 데이터 v2.0.2 — 순수 러스트 엔진 + 최소 안드로이드 껍데기
 
 휴대폰에서 **내가 고른 여러 앱만** 모바일 데이터를 쓰게 하고, 나머지 앱은 데이터를 막는 앱입니다.
 데이터 한도를 **한 달 기준(기본)** 또는 **하루 기준**으로 정하고, **MB/GB** 로 용량을 고를 수 있으며,
 지금까지 쓴 양과 남은 양을 보여 줍니다.
 
 v2.0.0은 처음부터 다시 만든 버전이고, **v2.0.1**은 앱 하나만 골라도 그 앱이 인터넷을 쓸 수 있도록
-**인터넷 유지용 최소 시스템 서비스 자동 허용**(기본 켜짐)을 더한 버전입니다.
+**인터넷 유지용 최소 시스템 서비스 자동 허용**(기본 켜짐)을 더했으며, **v2.0.2**는 상태 표시·VPN 자동 복구·
+모바일 데이터 꺼짐 안내를 고친 버전입니다.
 
 - **엔진은 100% 순수 러스트** (`rust-engine/`, 외부 크레이트 **0개**, `std`만 사용)
 - **안드로이드 쪽은 OS가 요구하는 최소한의 껍데기** (`android/`, Kotlin + Jetpack Compose)
@@ -34,6 +35,7 @@ android/                     최소 껍데기 (Kotlin + Compose)
     core/EssentialSystemServices.kt  자동 허용할 시스템 연결 서비스 9개 목록
     core/KeyValue.kt         엔진의 key=value 결과·패킷 흐름 파싱
     data/SettingsStore.kt    설정 저장(허용 목록, 한도, 스위치)
+    data/MobileData.kt       모바일 데이터 꺼짐 확인 + 설정 화면 열기 (v2.0.2)
     data/InstalledAppsRepository.kt  설치된 앱 목록
     data/UsageRepository.kt  NetworkStatsManager + TrafficStats 사용량
     vpn/AllowlistVpnService.kt  VpnService (핵심)
@@ -103,6 +105,29 @@ android/                     최소 껍데기 (Kotlin + Compose)
   그래서 스위치를 껐다 켜도 그 자리에서 터널이 다시 만들어집니다(`TunnelSync.effective` + `needsRebuild`).
 - **진단** 탭에 "자동 허용된 시스템 서비스"로 실제 제외된 패키지가 표시됩니다.
 
+### v2.0.2 — 상태 표시·VPN 자동 복구·모바일 데이터 꺼짐 안내
+
+1. **`key=value` 파서 버그 수정**
+   엔진의 상태 요약은 `state=active;tunnel_needed=true;state_label=차단 중;reason=허용 앱만 데이터 사용`
+   처럼 **`;` 로 이은 한 줄**입니다. v2.0.1 파서는 `\n` 으로만 나눠서 이 줄 전체가 `state` 값이 되어
+   화면 위쪽에 원문이 그대로 보이고 `차단 중` 상태도 인식되지 않았습니다.
+   이제 `parseKeyValue` 가 **`\n` 과 `;` 둘 다** 나누고, `FirewallDecision.fromKeyValues`·`BlockedStats` 가
+   정확히 읽습니다(`EngineOutputTest`, 러스트 `to_line_is_semicolon_separated_pairs`).
+2. **앱 시작/복귀 시 VPN 상태 일치**
+   업데이트 후 저장된 `enabled=true` 만 남아 스위치는 켜져 보이는데 `AllowlistVpnService` 가
+   안 떠 있던 문제를 고쳤습니다(`MainViewModel.reconcileVpnState`).
+   - VPN 권한이 이미 있고(`VpnService.prepare == null`) 서비스가 안 떠 있으면 **자동으로 다시 띄웁니다**.
+   - 권한이 없으면(`prepare != null`) 스위치를 끄고 `NativeCore.setEnabled(false)` 로 맞춥니다.
+   - 허용 앱이 0개인데 켜져 있으면 끕니다.
+   - `StatusCard` 는 **스위치는 켜졌는데 VPN이 안 돌 때** 빨간 점과
+     "스위치는 켜져 있지만 VPN이 동작하지 않아 지금은 차단되지 않아요" 를 보여 줍니다.
+     초록 점은 실제로 터널/차단이 돌 때만 켜집니다.
+3. **모바일 데이터 꺼짐 안내**
+   `TelephonyManager.isDataEnabled`(API 33+)와 `Settings.Global "mobile_data"`(API 26+)로
+   모바일 데이터가 꺼져 있는지 확인하고(권한 필요 없음, `runCatching`), 꺼져 있으면 홈 화면 위쪽에
+   **"모바일 데이터가 꺼져 있어요"** 배너와 **"모바일 데이터 설정 열기"** 버튼을 보여 줍니다.
+   (인터넷 연결 패널 → 데이터 로밍 설정 → 무선 설정 → 설정 순으로 열리는 화면을 고릅니다.)
+
 #### TUN fd 소유권 (v2.0.1에서 다시 확인)
 
 - fd는 Android `ParcelFileDescriptor`가 소유합니다. 러스트 루프는 `ManuallyDrop<File>` 로 감싸
@@ -132,7 +157,7 @@ android/                     최소 껍데기 (Kotlin + Compose)
 
 ```bash
 cd rust-engine
-cargo test                      # 유닛 테스트 55개
+cargo test                      # 유닛 테스트 56개
 ANDROID_NDK_HOME=/path/to/ndk ./build-android.sh   # arm64-v8a, armeabi-v7a, x86_64
 ```
 
@@ -143,7 +168,7 @@ ANDROID_NDK_HOME=/path/to/ndk ./build-android.sh   # arm64-v8a, armeabi-v7a, x86
 
 ```bash
 cd android
-./gradlew testDebugUnitTest     # Kotlin 유닛 테스트 34개
+./gradlew testDebugUnitTest     # Kotlin 유닛 테스트 47개
 ./gradlew assembleDebug         # app/build/outputs/apk/debug/app-debug.apk
 ```
 

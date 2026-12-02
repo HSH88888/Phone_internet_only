@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hsh.phoneinternet.core.BlockedStats
 import com.hsh.phoneinternet.core.CapLevel
 import com.hsh.phoneinternet.core.CapPeriod
 import com.hsh.phoneinternet.core.CapPresets
@@ -71,6 +72,7 @@ fun HomeScreen(
     viewModel: MainViewModel,
     onPrepareVpn: (android.content.Intent) -> Unit,
     onOpenUsageAccess: () -> Unit,
+    onOpenMobileDataSettings: () -> Unit,
 ) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -96,6 +98,11 @@ fun HomeScreen(
                 .padding(horizontal = 16.dp),
         ) {
             Spacer(Modifier.height(8.dp))
+            // 모바일 데이터가 꺼져 있으면 "차단이 안 된다"는 오해가 생긴다. 먼저 알려 준다.
+            if (ui.mobileDataEnabled == false) {
+                MobileDataBanner(onOpenSettings = onOpenMobileDataSettings)
+                Spacer(Modifier.height(8.dp))
+            }
             StatusCard(
                 ui = ui,
                 onToggleEnabled = viewModel::requestEnabled,
@@ -163,6 +170,39 @@ private fun TabRow(selected: Int, onSelect: (Int) -> Unit) {
 }
 
 @Composable
+private fun MobileDataBanner(onOpenSettings: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Text(
+                "모바일 데이터가 꺼져 있어요",
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+            Text(
+                "이 상태에서는 허용한 앱도 인터넷을 쓸 수 없어서, 차단이 안 되는 것처럼 보일 수 있어요.",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+            Spacer(Modifier.height(4.dp))
+            Button(
+                onClick = onOpenSettings,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                    horizontal = 14.dp,
+                    vertical = 6.dp,
+                ),
+            ) {
+                Text("모바일 데이터 설정 열기", fontSize = 13.sp)
+            }
+        }
+    }
+}
+
+@Composable
 private fun StatusCard(
     ui: UiState,
     onToggleEnabled: (Boolean) -> Unit,
@@ -171,10 +211,19 @@ private fun StatusCard(
 ) {
     val status = ui.vpn
     val active = status.running && status.decision?.state == "active"
+    // 스위치는 켜져 있는데 VPN이 실제로 돌고 있지 않은 상태(권한 획득 실패·서비스 종료·중단).
+    // 와이파이 일시정지처럼 설정대로 멈춘 경우(tunnel_needed=false)는 정상이라 제외한다.
+    val enabledButStopped = ui.enabled && !status.running && status.decision?.tunnelNeeded != false
     val accent = when {
         active -> MaterialTheme.colorScheme.primary
+        enabledButStopped -> MaterialTheme.colorScheme.error
         status.error != null -> MaterialTheme.colorScheme.error
         else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    // 초록(강조) 점은 실제로 터널/차단이 돌고 있을 때만 켜진다. 그 외에는 회색/빨강.
+    val title = when {
+        enabledButStopped && status.stateLabel == "꺼짐" -> "중지됨"
+        else -> status.stateLabel
     }
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -190,13 +239,22 @@ private fun StatusCard(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = status.stateLabel,
+                    text = title,
                     fontWeight = FontWeight.Bold,
                     fontSize = 18.sp,
                     color = accent,
                 )
                 Spacer(Modifier.weight(1f))
                 Switch(checked = ui.enabled, onCheckedChange = onToggleEnabled)
+            }
+            if (enabledButStopped) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "스위치는 켜져 있지만 VPN이 동작하지 않아 지금은 차단되지 않아요.",
+                    color = MaterialTheme.colorScheme.error,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
             Spacer(Modifier.height(6.dp))
             Text(
@@ -206,10 +264,9 @@ private fun StatusCard(
                 fontSize = 13.sp,
             )
             if (ui.stats.isNotEmpty()) {
-                val packets = ui.stats["packets"] ?: "0"
-                val bytes = ui.stats["bytes"]?.toLongOrNull() ?: 0L
+                val blocked = BlockedStats.fromKeyValues(ui.stats)
                 Text(
-                    text = "지금까지 막은 패킷 ${packets}개 · ${formatBytes(bytes)}",
+                    text = "지금까지 막은 패킷 ${blocked.packets}개 · ${blocked.human}",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 13.sp,
                 )
@@ -623,9 +680,8 @@ private fun DiagnosticsTab(ui: UiState, onRefresh: () -> Unit, onClear: () -> Un
                     TextButton(onClick = onRefresh) { Text("새로고침") }
                     TextButton(onClick = onClear) { Text("초기화") }
                 }
-                val packets = ui.stats["packets"] ?: "0"
-                val bytes = ui.stats["bytes"]?.toLongOrNull() ?: 0
-                Text("$packets 개 · ${formatBytes(bytes)}", fontSize = 14.sp)
+                val blocked = BlockedStats.fromKeyValues(ui.stats)
+                Text("${blocked.packets} 개 · ${blocked.human}", fontSize = 14.sp)
                 Text(
                     "tcp ${ui.stats["tcp"] ?: 0} · udp ${ui.stats["udp"] ?: 0} · icmp ${ui.stats["icmp"] ?: 0} · v4 ${ui.stats["ipv4"] ?: 0} · v6 ${ui.stats["ipv6"] ?: 0}",
                     fontSize = 12.sp,

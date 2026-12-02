@@ -18,6 +18,7 @@ import com.hsh.phoneinternet.core.UsageSnapshot
 import com.hsh.phoneinternet.core.parseCapInput
 import com.hsh.phoneinternet.data.AppEntry
 import com.hsh.phoneinternet.data.InstalledAppsRepository
+import com.hsh.phoneinternet.data.MobileData
 import com.hsh.phoneinternet.data.SettingsStore
 import com.hsh.phoneinternet.data.UsageRepository
 import com.hsh.phoneinternet.vpn.AllowlistVpnService
@@ -56,6 +57,8 @@ data class UiState(
     val vpn: VpnStatus = VpnStatus(),
     val flows: List<Pair<PacketFlow, String?>> = emptyList(),
     val stats: Map<String, String> = emptyMap(),
+    /** 모바일 데이터 상태. true=켜짐, false=꺼짐, null=확인할 수 없음. */
+    val mobileDataEnabled: Boolean? = null,
     val message: String? = null,
     val nativeVersion: String = "?",
     val nativeAvailable: Boolean = true,
@@ -84,6 +87,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _prepareVpn = MutableSharedFlow<Intent>(extraBufferCapacity = 1)
     val prepareVpn: SharedFlow<Intent> = _prepareVpn
 
+    /** 방금 자동으로 서비스를 띄웠는지(연달아 중복 시작을 막는다). */
+    private var lastAutoStartAt = 0L
+
     init {
         val settings = store.read()
         NativeCore.setPauseOnWifi(settings.pauseOnWifi)
@@ -106,8 +112,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         loadApps()
         observeVpnState()
+        // 저장된 "켜짐"과 실제 VPN 상태를 여기서 맞춘다(v2.0.2).
+        // 업데이트 후 스위치만 켜져 있고 서비스가 없는 상태를 그대로 두지 않는다.
+        reconcileVpnState()
         refreshUsage()
         refreshDiagnostics()
+        refreshMobileData()
         startTicker()
     }
 
@@ -117,6 +127,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 delay(5_000)
                 refreshUsage()
                 refreshDiagnostics()
+                refreshMobileData()
             }
         }
     }
@@ -125,6 +136,74 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             VpnState.status.collect { status ->
                 _ui.value = _ui.value.copy(vpn = status)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 앱 시작/복귀 시 VPN 상태 맞추기
+    // ------------------------------------------------------------------
+
+    /**
+     * 저장된 설정(켜짐)과 실제 VPN 상태를 맞춘다.
+     *
+     * - 켜짐인데 허용 앱이 없으면 터널을 만들 수 없으므로 스위치를 끈다.
+     * - VPN 권한이 없으면(prepare != null) 스위치만 켜진 채로 두지 않고 끈다.
+     * - 권한이 있고 서비스가 안 떠 있으면 실제로 서비스를 띄운다.
+     *   (v2.0.0 → v2.0.1 업데이트 후 스위치는 켜져 있는데 차단이 안 되던 문제)
+     */
+    fun reconcileVpnState() {
+        val settings = store.read()
+        if (!settings.enabled) return
+
+        if (settings.allowlist.isEmpty()) {
+            store.enabled = false
+            NativeCore.setEnabled(false)
+            _ui.value = _ui.value.copy(
+                enabled = false,
+                message = "허용한 앱이 없어 차단을 껐어요. 앱을 하나 이상 골라 주세요.",
+            )
+            return
+        }
+
+        val prepare = runCatching { VpnService.prepare(getApplication()) }.getOrNull()
+        if (prepare != null) {
+            // VPN 권한이 없거나(다른 VPN이 켜져 있거나) 시스템이 허용하지 않는 상태.
+            store.enabled = false
+            NativeCore.setEnabled(false)
+            _ui.value = _ui.value.copy(
+                enabled = false,
+                message = "VPN 권한이 없어 차단을 껐어요. 스위치를 다시 켜서 권한을 허용해 주세요.",
+            )
+            return
+        }
+
+        if (VpnState.status.value.running) return
+        val now = System.currentTimeMillis()
+        if (now - lastAutoStartAt < AUTO_START_DEBOUNCE_MS) return
+        lastAutoStartAt = now
+        AllowlistVpnService.start(getApplication())
+    }
+
+    /** 화면이 다시 보일 때(앱 복귀) 최신 상태로 맞춘다. */
+    fun onResumed() {
+        reconcileVpnState()
+        refreshUsage()
+        refreshDiagnostics()
+        refreshMobileData()
+    }
+
+    // ------------------------------------------------------------------
+    // 모바일 데이터 상태
+    // ------------------------------------------------------------------
+
+    fun refreshMobileData() {
+        viewModelScope.launch {
+            val enabled = withContext(Dispatchers.IO) {
+                MobileData.isEnabled(getApplication())
+            }
+            if (_ui.value.mobileDataEnabled != enabled) {
+                _ui.value = _ui.value.copy(mobileDataEnabled = enabled)
             }
         }
     }
@@ -378,4 +457,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun trimNumber(value: Double): String =
         if (value == Math.floor(value)) "${value.toLong()}" else String.format("%.2f", value).trimEnd('0').trimEnd('.')
+
+    private companion object {
+        /** 앱 복귀 직후 같은 시작 요청이 겹치지 않게 하는 간격. */
+        const val AUTO_START_DEBOUNCE_MS = 3_000L
+    }
 }

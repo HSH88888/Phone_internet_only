@@ -10,6 +10,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
+import com.hsh.phoneinternet.data.MobileData
 import com.hsh.phoneinternet.data.UsageRepository
 import com.hsh.phoneinternet.ui.HomeScreen
 import com.hsh.phoneinternet.ui.MainViewModel
@@ -41,6 +42,9 @@ class MainActivity : ComponentActivity() {
                     onOpenUsageAccess = {
                         runCatching { startActivity(UsageRepository.usageAccessIntent(this)) }
                     },
+                    onOpenMobileDataSettings = {
+                        runCatching { startActivity(MobileData.settingsIntent(this)) }
+                    },
                 )
             }
         }
@@ -48,8 +52,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        viewModel.refreshUsage()
-        viewModel.refreshDiagnostics()
+        // 복귀 시: 스위치만 켜져 있고 VPN이 죽어 있으면 다시 띄운다(v2.0.2).
+        viewModel.onResumed()
     }
 
     private fun requestNotificationPermissionIfNeeded() {

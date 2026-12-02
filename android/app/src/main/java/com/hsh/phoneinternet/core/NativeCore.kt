@@ -83,6 +83,9 @@ object NativeCore {
 
     fun stats(): Map<String, String> = guarded(emptyMap()) { parseKeyValue(RustEngine.statsLine()) }
 
+    /** 막은 패킷 수·바이트만 숫자로. ([stats] 와 같은 원문을 [BlockedStats] 로 읽는다) */
+    fun statsSummary(): BlockedStats = BlockedStats.fromKeyValues(stats())
+
     fun recentFlows(): List<PacketFlow> = guarded(emptyList()) {
         RustEngine.recentFlows()
             .lineSequence()

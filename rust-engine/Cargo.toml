@@ -1,6 +1,6 @@
 [package]
 name = "phone_internet_core"
-version = "2.0.1"
+version = "2.0.2"
 edition = "2021"
 rust-version = "1.70"
 description = "100% pure Rust (std only, zero external crates) core engine for PhoneInternetOnly"
