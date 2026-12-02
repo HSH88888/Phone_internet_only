@@ -65,21 +65,25 @@
 
 ## 4. 설치 · 빌드
 
-### APK 받기 (권장)
+### APK 설치
 
-1. GitHub → **Actions** 탭 → 가장 최근 `build` 실행
-2. 아래 **Artifacts** 의 `app-debug-apk` 다운로드(압축을 풀면 `app-debug.apk`)
-3. 폰에서 설치 (출처를 알 수 없는 앱 설치 허용 필요)
+- 빌드해 둔 APK: `한앱-데이터-v1.0.0-debug.apk` (debug 서명 · `com.hsh.phoneinternet` v1.0.0 · minSdk 26)
+- 폰에서 설치할 때는 **출처를 알 수 없는 앱 설치**를 허용해 주세요.
+- 직접 빌드하려면 아래를 보세요.
 
 ### 직접 빌드
 
 ```bash
-# JDK 17, Android SDK(platform 36) 필요
-./gradlew testDebugUnitTest   # 단위 테스트
+# JDK 17, Android SDK(platform 36 · build-tools 36.0.0) 필요
+./gradlew testDebugUnitTest   # 단위 테스트 29개
 ./gradlew assembleDebug       # app/build/outputs/apk/debug/app-debug.apk
 ```
 
-CI 는 `.github/workflows/build.yml` 에서 `testDebugUnitTest` → `assembleDebug` 를 돌리고 APK 를 아티팩트로 남깁니다.
+`testDebugUnitTest` 29개 전부 통과, `assembleDebug` 성공을 확인했습니다(JDK 17 · Android SDK 36 · build-tools 36.0.0 · Gradle 9.1.0).
+
+> GitHub Actions 워크플로(`.github/workflows/build.yml`)는 아직 저장소에 올리지 못했습니다.
+> 연결된 GitHub 앱에 `workflows` 권한이 없어 푸시가 거부되기 때문입니다. 필요하면 같은 세 단계를
+> 워크플로에 넣으면 됩니다 — 체크아웃 → JDK 17 → Android SDK 36 설치 → `./gradlew testDebugUnitTest assembleDebug` → APK 아티팩트 업로드.
 
 ---
 
