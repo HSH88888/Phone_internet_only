@@ -160,6 +160,9 @@ class AllowlistVpnService : VpnService() {
         handler.removeCallbacks(networkCheckRunnable)
         closeTunnel("onDestroy")
         unregisterNetworkCallback()
+        // 서비스가 없어졌으면 터널도 없다. 화면이 "돌고 있다"고 믿은 채로 남으면
+        // 앱을 다시 열었을 때 복구하지 않으므로 여기서 사실대로 적어 둔다(v2.0.3).
+        VpnState.update { it.copy(running = false) }
         super.onDestroy()
     }
 
