@@ -1,4 +1,4 @@
-# 한앱 데이터 v2.0.3 — 순수 러스트 엔진 + 최소 안드로이드 껍데기
+# 한앱 데이터 v2.0.4 — 순수 러스트 엔진 + 최소 안드로이드 껍데기
 
 휴대폰에서 **내가 고른 여러 앱만** 모바일 데이터를 쓰게 하고, 나머지 앱은 데이터를 막는 앱입니다.
 데이터 한도를 **한 달 기준(기본)** 또는 **하루 기준**으로 정하고, **MB/GB** 로 용량을 고를 수 있으며,
@@ -8,6 +8,7 @@ v2.0.0은 처음부터 다시 만든 버전이고, **v2.0.1**은 앱 하나만 �
 **인터넷 유지용 최소 시스템 서비스 자동 허용**(기본 켜짐)을 더했으며, **v2.0.2**는 상태 표시·VPN 자동 복구·
 모바일 데이터 꺼짐 안내를, **v2.0.3**은 **와이파이를 연결해도 차단이 풀리지 않던(그리고 와이파이가 끊겨도
 다시 시작되지 않던) 네트워크 전환 감지**를 고친 버전입니다.
+**v2.0.4**는 **허용 앱 목록에 새로 설치한 앱이 안 보이던 문제**를 고치고 **새로고침 버튼**을 더한 버전입니다.
 
 - **엔진은 100% 순수 러스트** (`rust-engine/`, 외부 크레이트 **0개**, `std`만 사용)
 - **안드로이드 쪽은 OS가 요구하는 최소한의 껍데기** (`android/`, Kotlin + Jetpack Compose)
@@ -40,6 +41,7 @@ android/                     최소 껍데기 (Kotlin + Compose)
     data/NetworkWatch.kt     회선 판별·터널 필요 여부 규칙, 순수 함수 (v2.0.3)
     data/NetworkInfoReader.kt  NetworkCapabilities → 회선 스냅숏 (VPN 제외) (v2.0.3)
     data/InstalledAppsRepository.kt  설치된 앱 목록
+    data/AppListRules.kt     목록에 넣을 앱을 고르는 규칙, 순수 함수 (v2.0.4)
     data/UsageRepository.kt  NetworkStatsManager + TrafficStats 사용량
     vpn/AllowlistVpnService.kt  VpnService (핵심)
     ui/…                     Compose 화면
@@ -107,6 +109,22 @@ android/                     최소 껍데기 (Kotlin + Compose)
 - 터널이 "무엇을 빼고 만들어졌는지"는 **사용자 앱 + 자동 허용 시스템 서비스 전체 목록**으로 비교합니다.
   그래서 스위치를 껐다 켜도 그 자리에서 터널이 다시 만들어집니다(`TunnelSync.effective` + `needsRebuild`).
 - **진단** 탭에 "자동 허용된 시스템 서비스"로 실제 제외된 패키지가 표시됩니다.
+
+### v2.0.4 — 앱 제한기에 새로 설치한 앱이 안 보이던 문제 + 새로고침
+
+1. **런처 아이콘 필터 제거** (`InstalledAppsRepository`)
+   v2.0.3까지는 `queryIntentActivities(CATEGORY_LAUNCHER)` 로 런처 아이콘이 있는 앱만 기본 목록에 넣었습니다.
+   그래서 **런처 아이콘 없이 백그라운드 서비스로만 도는 일반 설치 앱**(자동매매 봇, 위젯만 있는 앱 등)은
+   설치돼 있어도 목록에 보이지 않았습니다. 이제 **설치된 일반 앱은 모두** 기본 목록에 넣고,
+   **시스템 앱만** `시스템 앱까지 보기` 체크로 가립니다. 어떤 앱을 넣을지는 `AppListRules`(순수 함수)가 정합니다.
+   - 런처 인텐트 조회는 안드로이드 11+ 패키지 가시성(`QUERY_ALL_PACKAGES` 유무·제조사 처리)에 따라
+     결과가 달라질 수 있어, 목록 구성에서 아예 뺐습니다(`getInstalledApplications` 만 사용).
+2. **화면 복귀 시 자동 갱신** (`MainViewModel.onResumed`)
+   앱을 재실행하기 전까지 새로 설치한 앱이 반영되지 않던 문제를 고쳤습니다. 이제 설정 화면에서
+   앱을 설치/삭제하고 돌아오면 목록이 자동으로 다시 읽힙니다.
+3. **새로고침 버튼** (`HomeScreen` 허용 앱 탭)
+   검색창 오른쪽의 **새로고침** 버튼을 누르면 즉시 다시 읽고, 버튼이 `불러오는 중`으로 바뀌었다가
+   **"앱 N개를 새로 불러왔어요"** 스낵바로 결과를 알려 줍니다. 목록 위에는 `앱 N개 · 허용 M개` 가 표시됩니다.
 
 ### v2.0.3 — 와이파이 전환 시 차단이 안 풀리던 버그
 
@@ -203,7 +221,7 @@ ANDROID_NDK_HOME=/path/to/ndk ./build-android.sh   # arm64-v8a, armeabi-v7a, x86
 
 ```bash
 cd android
-./gradlew testDebugUnitTest     # Kotlin 유닛 테스트 62개
+./gradlew testDebugUnitTest     # Kotlin 유닛 테스트 67개
 ./gradlew assembleDebug         # app/build/outputs/apk/debug/app-debug.apk (3 ABI)
 ./gradlew assembleRelease       # app/build/outputs/apk/release/app-release.apk (슬림, arm64-v8a)
 ```
@@ -218,6 +236,7 @@ cd android
 ## 5. 사용
 
 1. 앱을 열고 **허용 앱** 탭에서 데이터를 쓰게 할 앱을 여러 개 체크
+   (앱을 새로 설치했는데 목록에 안 보이면 검색창 옆 **새로고침**을 누르세요. 화면으로 돌아올 때도 자동 갱신됩니다.)
 2. **데이터 한도** 탭에서 `한 달`/`하루`, `MB`/`GB` 를 고르고 용량 선택(또는 직접 입력) 후 저장
 3. 위쪽 스위치를 켜면 VPN 권한을 묻고, 허용한 앱만 데이터를 씁니다
 4. 위쪽 **인터넷 유지용 최소 시스템 서비스 자동 허용** 스위치를 확인

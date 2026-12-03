@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -118,6 +119,7 @@ fun HomeScreen(
                     onSearch = viewModel::onSearchChange,
                     onShowSystem = viewModel::onShowSystemChange,
                     onToggle = viewModel::toggleApp,
+                    onRefresh = viewModel::refreshApps,
                 )
                 1 -> CapTab(
                     ui = ui,
@@ -325,21 +327,36 @@ private fun AppsTab(
     onSearch: (String) -> Unit,
     onShowSystem: (Boolean) -> Unit,
     onToggle: (String) -> Unit,
+    onRefresh: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
-        OutlinedTextField(
-            value = ui.search,
-            onValueChange = onSearch,
-            label = { Text("앱 검색") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = ui.search,
+                onValueChange = onSearch,
+                label = { Text("앱 검색") },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            // 앱을 새로 설치했는데 목록에 안 보일 때 바로 다시 읽는 버튼(v2.0.4).
+            OutlinedButton(
+                onClick = onRefresh,
+                enabled = !ui.refreshingApps,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    text = if (ui.refreshingApps) "불러오는 중" else "새로고침",
+                    fontSize = 13.sp,
+                )
+            }
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked = ui.showSystem, onCheckedChange = onShowSystem)
             Text("시스템 앱까지 보기", fontSize = 13.sp)
             Spacer(Modifier.weight(1f))
             Text(
-                "허용 ${ui.selected.size}개",
+                "앱 ${ui.apps.size}개 · 허용 ${ui.selected.size}개",
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.primary,
             )

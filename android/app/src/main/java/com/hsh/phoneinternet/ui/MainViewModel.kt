@@ -40,6 +40,8 @@ import kotlinx.coroutines.withContext
 
 data class UiState(
     val loadingApps: Boolean = true,
+    /** 사용자가 새로고침을 눌러 목록을 다시 읽는 중인지(첫 로딩과 구분). */
+    val refreshingApps: Boolean = false,
     val apps: List<AppEntry> = emptyList(),
     val selected: Set<String> = emptySet(),
     val search: String = "",
@@ -192,6 +194,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 화면이 다시 보일 때(앱 복귀) 최신 상태로 맞춘다. */
     fun onResumed() {
+        // 설정 화면에서 앱을 설치/삭제하고 돌아오면 목록도 달라져 있다(v2.0.4).
+        // 앱을 다시 켜기 전까지 새로 설치한 앱이 안 보이던 문제를 여기서 없앤다.
+        loadApps()
         reconcileVpnState()
         // 복귀 직후에는 회선과 터널 상태를 바로 맞춘다(v2.0.3).
         syncTunnelWithNetwork(force = true)
@@ -249,8 +254,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // 앱 목록
     // ------------------------------------------------------------------
 
-    fun loadApps() {
+    /**
+     * 설치된 앱 목록을 다시 읽는다.
+     *
+     * @param announce 사용자가 새로고침을 눌렀을 때 true. 몇 개를 불러왔는지 알려 준다.
+     */
+    fun loadApps(announce: Boolean = false) {
         viewModelScope.launch {
+            if (announce) _ui.value = _ui.value.copy(refreshingApps = true)
             val showSystem = _ui.value.showSystem
             val entries = withContext(Dispatchers.IO) { appsRepository.load(showSystem) }
             val labels = entries.associate { it.packageName to it.label }
@@ -263,8 +274,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 apps = entries,
                 labels = labels + extra,
                 loadingApps = false,
+                refreshingApps = false,
+                message = if (announce) "앱 ${entries.size}개를 새로 불러왔어요." else _ui.value.message,
             )
         }
+    }
+
+    /** 앱 목록 새로고침 버튼(v2.0.4). */
+    fun refreshApps() {
+        loadApps(announce = true)
     }
 
     fun onSearchChange(text: String) {

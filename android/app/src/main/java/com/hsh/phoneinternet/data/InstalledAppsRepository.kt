@@ -1,7 +1,6 @@
 package com.hsh.phoneinternet.data
 
 import android.content.Context
-import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 
@@ -19,26 +18,32 @@ data class AppEntry(
  * 패키지 이름을 그대로 보관한다(이름표가 아니라). VPN의
  * `addDisallowedApplication`에 넘기는 값이 패키지 이름이기 때문에 여기서 섞이면
  * 허용한 앱이 차단되는 사고가 난다.
+ *
+ * v2.0.4: 런처 아이콘이 없는 일반 설치 앱(서비스 전용)도 기본 목록에 보여 준다.
+ * 어떤 앱을 넣을지는 [AppListRules]가 정한다.
  */
 class InstalledAppsRepository(private val context: Context) {
 
     fun load(includeSystem: Boolean): List<AppEntry> {
         val pm = context.packageManager
-        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val launchable = runCatching {
-            pm.queryIntentActivities(launcherIntent, 0).mapNotNull { it.activityInfo?.packageName }.toSet()
-        }.getOrElse { emptySet() }
 
         val entries = mutableListOf<AppEntry>()
-        val installed = runCatching { pm.getInstalledApplications(PackageManager.GET_META_DATA) }
-            .getOrElse { emptyList() }
+        // MANIFEST에 QUERY_ALL_PACKAGES 가 있어서 설치된 앱 전체를 돌려준다.
+        // (런처 인텐트 조회(queryIntentActivities)는 안드로이드 11+ 패키지 가시성에 걸려
+        //  일부 앱이 빠질 수 있으므로, 목록 구성에 더 이상 쓰지 않는다.)
+        val installed = runCatching {
+            pm.getInstalledApplications(PackageManager.GET_META_DATA)
+        }.getOrElse { emptyList() }
 
         for (info in installed) {
-            if (info.packageName == context.packageName) continue
             val isSystem = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-            if (isSystem && !includeSystem) continue
-            if (!isSystem && info.packageName !in launchable && !includeSystem) {
-                // 런처에 없는 일반 앱(서비스 전용)은 기본 목록에서 뺀다.
+            if (!AppListRules.include(
+                    packageName = info.packageName,
+                    selfPackage = context.packageName,
+                    isSystem = isSystem,
+                    includeSystem = includeSystem,
+                )
+            ) {
                 continue
             }
             entries += AppEntry(
@@ -49,7 +54,7 @@ class InstalledAppsRepository(private val context: Context) {
                 uid = info.uid,
             )
         }
-        return entries.sortedWith(compareBy({ it.isSystem }, { it.label.lowercase() }))
+        return AppListRules.sort(entries)
     }
 
     fun labelOf(packageName: String): String {

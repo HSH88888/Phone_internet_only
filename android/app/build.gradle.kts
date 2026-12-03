@@ -11,8 +11,8 @@ android {
     applicationId = "com.hsh.phoneinternet"
     minSdk = 26
     targetSdk = 36
-    versionCode = 6
-    versionName = "2.0.3"
+    versionCode = 7
+    versionName = "2.0.4"
 
     // 순수 러스트 엔진(.so)을 jniLibs에서 그대로 APK에 넣는다.
     ndk {
@@ -26,7 +26,7 @@ android {
       isMinifyEnabled = true
       isShrinkResources = true
 
-      // 기존 v2.0.3 디버그 APK와 같은 키로 서명해 앱을 지우지 않고 덮어 설치할 수 있게 한다.
+      // 기존 디버그 서명 키(v2.0.3 APK와 같은 키)로 서명해 앱을 지우지 않고 덮어 설치할 수 있게 한다.
       signingConfig = signingConfigs.getByName("debug")
 
       // 최신 안드로이드 폰(갤럭시 등, 64비트 ARM)용 .so만 넣는다.
