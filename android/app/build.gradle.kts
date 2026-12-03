@@ -22,7 +22,21 @@ android {
 
   buildTypes {
     release {
-      isMinifyEnabled = false
+      // 슬림 릴리스: R8 코드 압축 + 리소스 축소
+      isMinifyEnabled = true
+      isShrinkResources = true
+
+      // 기존 v2.0.3 디버그 APK와 같은 키로 서명해 앱을 지우지 않고 덮어 설치할 수 있게 한다.
+      signingConfig = signingConfigs.getByName("debug")
+
+      // 최신 안드로이드 폰(갤럭시 등, 64비트 ARM)용 .so만 넣는다.
+      // defaultConfig의 3 ABI(디버그 빌드용)에 더해 이 필터가 적용되므로, 남는 ABI는
+      // 아래 androidComponents 블록에서 APK 패키징 단계에 한 번 더 걷어낸다.
+      ndk {
+        abiFilters.clear()
+        abiFilters += listOf("arm64-v8a")
+      }
+
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
   }
@@ -61,6 +75,14 @@ android {
 
 kotlin {
   jvmToolchain(17)
+}
+
+// 릴리스 APK에는 arm64-v8a 이외의 .so를 넣지 않는다.
+// (defaultConfig의 abiFilters와 buildType의 abiFilters는 합쳐지므로, 패키징 단계에서 확정한다)
+androidComponents {
+  onVariants(selector().withBuildType("release")) { variant ->
+    variant.packaging.jniLibs.excludes.addAll("lib/armeabi-v7a/**", "lib/x86_64/**")
+  }
 }
 
 dependencies {

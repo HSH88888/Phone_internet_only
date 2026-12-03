@@ -204,8 +204,14 @@ ANDROID_NDK_HOME=/path/to/ndk ./build-android.sh   # arm64-v8a, armeabi-v7a, x86
 ```bash
 cd android
 ./gradlew testDebugUnitTest     # Kotlin 유닛 테스트 62개
-./gradlew assembleDebug         # app/build/outputs/apk/debug/app-debug.apk
+./gradlew assembleDebug         # app/build/outputs/apk/debug/app-debug.apk (3 ABI)
+./gradlew assembleRelease       # app/build/outputs/apk/release/app-release.apk (슬림, arm64-v8a)
 ```
+
+`release` 는 R8 코드 압축 + 리소스 축소에 `arm64-v8a` `.so` 만 넣는 슬림 빌드입니다(약 1.6 MiB).
+서명은 디버그 키를 그대로 쓰므로 기존 디버그 APK 위에 지우지 않고 덮어 설치됩니다.
+`RustEngine` 은 JNI 이름이 고정이라 `proguard-rules.pro` 에서 이름 유지 규칙을 걸어 두었습니다
+(빼면 엔진을 못 찾아 앱은 켜지지만 기능이 사라집니다).
 
 ---
 
