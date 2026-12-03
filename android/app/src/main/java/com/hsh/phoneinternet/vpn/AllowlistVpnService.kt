@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
 import android.os.Handler
@@ -24,8 +25,11 @@ import com.hsh.phoneinternet.R
 import com.hsh.phoneinternet.core.EssentialSystemServices
 import com.hsh.phoneinternet.core.NativeCore
 import com.hsh.phoneinternet.core.TunnelSync
-import com.hsh.phoneinternet.data.SettingsStore
 import com.hsh.phoneinternet.data.InstalledAppsRepository
+import com.hsh.phoneinternet.data.NetworkInfo
+import com.hsh.phoneinternet.data.NetworkInfoReader
+import com.hsh.phoneinternet.data.NetworkWatch
+import com.hsh.phoneinternet.data.SettingsStore
 
 /**
  * 여러 앱을 허용하는 VPN 방화벽 서비스.
@@ -58,12 +62,65 @@ class AllowlistVpnService : VpnService() {
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val handler = Handler(Looper.getMainLooper())
 
+    /** 마지막으로 화면에 알린 회선(같은 값이 반복될 때 상태를 다시 쓰지 않는다). */
+    private var lastAppliedKind: NetworkInfo = NetworkInfo.NONE
+
+    /** 터널을 만들지 못한 시각(같은 실패를 5초마다 반복하지 않는다). */
+    private var lastEstablishFailureAt = 0L
+
+    /** 종료 중에는 재확인 타이머를 다시 걸지 않는다. */
+    private var shuttingDown = false
+
+    /**
+     * 네트워크 변화를 한 번에 모아 반영한다.
+     *
+     * Wi-Fi 를 켜면 `onAvailable`·`onCapabilitiesChanged` 가 여러 번 연달아 오고
+     * (검증(VALIDATED)이 뒤늦게 붙으면 또 온다), 그때마다 터널을 다시 만들면
+     * 깜빡임과 불필요한 재구성이 생긴다. 그래서 150ms 동안 조용해진 뒤 한 번만 적용한다.
+     */
+    private val refreshRunnable = Runnable {
+        runCatching { applySettings() }
+            .onFailure { Log.w(TAG, "네트워크 변화 반영 실패", it) }
+    }
+
+    /**
+     * 콜백이 놓친 변화를 줍는 안전망(5초).
+     *
+     * 일부 제조사(삼성 One UI 등)에서는 VPN 이 켜진 상태의 물리 회선 콜백이
+     * 누락되거나 늦게 온다. 회선이 바뀌었거나 "필요/실제" 가 어긋나 있으면 여기서 맞춘다.
+     */
+    private val networkCheckRunnable = object : Runnable {
+        override fun run() {
+            runCatching {
+                val kind = currentNetworkKind()
+                val settings = settingsStore.read()
+                val running = tunnel != null
+                val needed = NetworkWatch.tunnelNeeded(
+                    settings.enabled,
+                    settings.pauseOnWifi,
+                    settings.allowlist.size,
+                    kind,
+                )
+                val retryBlocked = !running && needed &&
+                    lastEstablishFailureAt > 0 &&
+                    System.currentTimeMillis() - lastEstablishFailureAt < RETRY_AFTER_FAILURE_MS
+                if (!retryBlocked && (kind != lastAppliedKind || needed != running)) {
+                    Log.i(TAG, "네트워크 재확인 kind=$kind needed=$needed running=$running")
+                    applySettings()
+                }
+            }.onFailure { Log.w(TAG, "네트워크 재확인 실패", it) }
+            if (!shuttingDown) handler.postDelayed(this, NETWORK_CHECK_INTERVAL_MS)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
+        shuttingDown = false
         settingsStore = SettingsStore(this)
         appsRepository = InstalledAppsRepository(this)
         createNotificationChannel()
         registerNetworkCallback()
+        handler.postDelayed(networkCheckRunnable, NETWORK_CHECK_INTERVAL_MS)
         Log.i(TAG, "서비스 생성")
     }
 
@@ -76,6 +133,7 @@ class AllowlistVpnService : VpnService() {
                 return START_NOT_STICKY
             }
             else -> {
+                shuttingDown = false
                 startForegroundSafely()
                 applySettings()
             }
@@ -98,6 +156,8 @@ class AllowlistVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(refreshRunnable)
+        handler.removeCallbacks(networkCheckRunnable)
         closeTunnel("onDestroy")
         unregisterNetworkCallback()
         super.onDestroy()
@@ -127,6 +187,7 @@ class AllowlistVpnService : VpnService() {
         NativeCore.setCap(settings.cap)
 
         val networkKind = currentNetworkKind()
+        lastAppliedKind = networkKind
         val decision = NativeCore.firewallState(networkKind.rustIndex)
         val allowedCount = settings.allowlist.size
 
@@ -300,6 +361,7 @@ class AllowlistVpnService : VpnService() {
         }
 
         if (descriptor == null) {
+            lastEstablishFailureAt = System.currentTimeMillis()
             VpnState.update {
                 it.copy(
                     running = false,
@@ -327,6 +389,7 @@ class AllowlistVpnService : VpnService() {
         val result = NativeCore.startTunnel(descriptor.fd)
         Log.i(TAG, "Rust TUN 루프 시작 결과=$result (fd=${descriptor.fd})")
         if (result != 0) {
+            lastEstablishFailureAt = System.currentTimeMillis()
             closeTunnel("Rust 루프 시작 실패")
             VpnState.update {
                 it.copy(
@@ -346,6 +409,7 @@ class AllowlistVpnService : VpnService() {
             return
         }
 
+        lastEstablishFailureAt = 0L
         applyUnderlyingNetworks()
 
         // 터널을 만든 직후 상태를 다시 판단해 화면에 알린다.
@@ -367,8 +431,12 @@ class AllowlistVpnService : VpnService() {
     }
 
     private fun closeTunnel(reason: String) {
-        if (tunnel != null) {
+        // 터널 객체가 없어도 Rust 루프가 남아 있을 수 있다(중간에 실패한 경우).
+        // 항상 멈추라고 알려 fd 를 닫기 전에 스레드가 끝나게 한다.
+        if (tunnel != null || NativeCore.tunnelRunning()) {
             Log.i(TAG, "터널 닫기: $reason")
+            // NativeCore.stopTunnel() 은 Rust TUN 스레드가 fd 사용을 **끝낼 때까지 join** 한다.
+            // (Rust 루프는 fd 를 닫지 않고 빌려만 쓰므로 이중 close 가 없다)
             NativeCore.stopTunnel()
         }
         runCatching { tunnel?.close() }
@@ -380,18 +448,22 @@ class AllowlistVpnService : VpnService() {
         disallowedFailed = emptyMap()
     }
 
+    /**
+     * VPN 이 실제로 쓸 회선을 시스템에 알려 준다.
+     *
+     * v2.0.2까지는 `allNetworks` 의 첫 번째 인터넷 회선을 그냥 골라서,
+     * Wi-Fi 와 모바일이 같이 잡혀 있을 때 모바일을 고를 수 있었다.
+     * 지금은 Wi-Fi 를 먼저 고르고, 인터넷이 되는 실제 회선을 모두 넘긴다.
+     */
     private fun applyUnderlyingNetworks() {
         val cm = ContextCompat.getSystemService(this, ConnectivityManager::class.java) ?: return
-        val underlying = runCatching {
-            cm.allNetworks.firstOrNull { network ->
-                val caps = cm.getNetworkCapabilities(network) ?: return@firstOrNull false
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                    !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-            }
-        }.getOrNull()
+        val underlying = NetworkInfoReader.physicalNetworks(cm).map { it.first }
         try {
-            setUnderlyingNetworks(if (underlying == null) null else arrayOf(underlying))
-            Log.i(TAG, "setUnderlyingNetworks=${underlying?.toString() ?: "null(시스템 기본)"}")
+            setUnderlyingNetworks(if (underlying.isEmpty()) null else underlying.toTypedArray())
+            Log.i(
+                TAG,
+                "setUnderlyingNetworks=${if (underlying.isEmpty()) "null(시스템 기본)" else underlying.joinToString()}",
+            )
         } catch (error: Throwable) {
             Log.w(TAG, "setUnderlyingNetworks 실패", error)
         }
@@ -401,43 +473,84 @@ class AllowlistVpnService : VpnService() {
     // 네트워크 감시
     // ------------------------------------------------------------------
 
-    private fun currentNetworkKind(): com.hsh.phoneinternet.data.NetworkInfo {
-        val cm = ContextCompat.getSystemService(this, ConnectivityManager::class.java)
-            ?: return com.hsh.phoneinternet.data.NetworkInfo.NONE
-        var fallback = com.hsh.phoneinternet.data.NetworkInfo.NONE
-        for (network in runCatching { cm.allNetworks }.getOrElse { emptyArray() }) {
-            val caps = cm.getNetworkCapabilities(network) ?: continue
-            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
-            if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
-            when {
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ->
-                    return com.hsh.phoneinternet.data.NetworkInfo.WIFI
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ->
-                    fallback = com.hsh.phoneinternet.data.NetworkInfo.CELLULAR
-                fallback == com.hsh.phoneinternet.data.NetworkInfo.NONE ->
-                    fallback = com.hsh.phoneinternet.data.NetworkInfo.OTHER
-            }
-        }
-        return fallback
-    }
+    private fun currentNetworkKind(): NetworkInfo = NetworkInfoReader.read(this)
 
+    /**
+     * 실제 인터넷 회선(Wi-Fi·모바일 등)만 감시한다. (v2.0.3 핵심 수정)
+     *
+     * v2.0.2까지는 `registerDefaultNetworkCallback()` 을 썼다. 이 함수는 **기본 네트워크
+     * 하나**만 알려 주는데, VPN 터널이 켜져 있으면 그 기본 네트워크가 VPN 자신이 된다.
+     * 그래서 터널이 켜진 뒤에는 Wi-Fi 를 연결하거나 꺼도 `onAvailable`/`onLost` 가
+     * 제때 오지 않았고, 와이파이 일시정지도 모바일 복구도 일어나지 않았다.
+     *
+     * `NetworkRequest.Builder()` 는 만든 직후 `NET_CAPABILITY_NOT_VPN` 을 기본으로 갖는다.
+     * (여기서는 뜻을 분명히 하려고 직접 addCapability 로 적어 둔다)
+     * 즉 `registerNetworkCallback(request, callback)` 으로 감시하면 VPN이 아닌
+     * 실제 회선(Wi-Fi/모바일/이더넷)만 콜백으로 들어온다.
+     */
     private fun registerNetworkCallback() {
         val cm = ContextCompat.getSystemService(this, ConnectivityManager::class.java) ?: return
+        unregisterNetworkCallback()
+
         val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = refresh()
+            override fun onAvailable(network: Network) {
+                onNetworkChanged(network, null)
+            }
 
-            override fun onLost(network: Network) = refresh()
+            override fun onLost(network: Network) {
+                onNetworkChanged(network, null)
+            }
 
-            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) =
-                refresh()
+            override fun onCapabilitiesChanged(
+                network: Network,
+                capabilities: NetworkCapabilities,
+            ) {
+                onNetworkChanged(network, capabilities)
+            }
 
-            private fun refresh() {
-                handler.post { runCatching { applySettings() } }
+            /**
+             * VPN 자신의 이벤트는 무시하고, 나머지는 150ms 디바운스로 한 번만 반영한다.
+             */
+            private fun onNetworkChanged(network: Network, capabilities: NetworkCapabilities?) {
+                val caps = capabilities
+                    ?: runCatching { cm.getNetworkCapabilities(network) }.getOrNull()
+                val snapshot = NetworkInfoReader.snapshot(caps)
+                if (snapshot != null && NetworkWatch.shouldIgnore(snapshot)) {
+                    Log.d(TAG, "VPN 자신의 네트워크 이벤트는 무시: $network")
+                    return
+                }
+                Log.i(
+                    TAG,
+                    "네트워크 변화: $network wifi=${snapshot?.wifi} cell=${snapshot?.cellular} " +
+                        "internet=${snapshot?.hasInternet} validated=${snapshot?.validated}",
+                )
+                scheduleRefresh()
             }
         }
-        runCatching { cm.registerDefaultNetworkCallback(callback) }
-            .onFailure { Log.w(TAG, "네트워크 콜백 등록 실패", it) }
+
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+
+        runCatching { cm.registerNetworkCallback(request, callback) }
+            .onFailure { error ->
+                // 요청 등록이 막힌 기기에서는 예전처럼 기본 네트워크 콜백으로 돌아간다.
+                Log.w(TAG, "네트워크 콜백 등록 실패 — 기본 콜백으로 대체", error)
+                runCatching { cm.registerDefaultNetworkCallback(callback) }
+                    .onFailure { Log.w(TAG, "네트워크 콜백 등록 최종 실패", it) }
+            }
         networkCallback = callback
+    }
+
+    /**
+     * 네트워크 변화를 짧게 모아서 반영한다.
+     * Wi-Fi 연결 직후에는 onAvailable → onCapabilitiesChanged(검증 전) → onCapabilitiesChanged(검증 후)
+     * 가 연달아 오므로, 그때마다 터널을 다시 만들면 깜빡인다.
+     */
+    private fun scheduleRefresh() {
+        handler.removeCallbacks(refreshRunnable)
+        handler.postDelayed(refreshRunnable, NETWORK_DEBOUNCE_MS)
     }
 
     private fun unregisterNetworkCallback() {
@@ -507,6 +620,9 @@ class AllowlistVpnService : VpnService() {
 
     private fun shutdown(reason: String) {
         Log.i(TAG, "서비스 종료: $reason")
+        shuttingDown = true
+        handler.removeCallbacks(refreshRunnable)
+        handler.removeCallbacks(networkCheckRunnable)
         closeTunnel(reason)
         unregisterNetworkCallback()
         updateNotification("꺼짐", 0)
@@ -521,6 +637,15 @@ class AllowlistVpnService : VpnService() {
         const val ACTION_UPDATE = "com.hsh.phoneinternet.action.UPDATE"
         private const val CHANNEL_ID = "firewall_status"
         private const val NOTIFICATION_ID = 1001
+
+        /** 네트워크 콜백이 연속으로 올 때 한 번만 반영하는 시간. */
+        private const val NETWORK_DEBOUNCE_MS = 150L
+
+        /** 콜백이 놓친 회선 변화를 다시 확인하는 간격. */
+        private const val NETWORK_CHECK_INTERVAL_MS = 5_000L
+
+        /** 터널 생성 실패 후 다시 시도하기까지 쉬는 시간. */
+        private const val RETRY_AFTER_FAILURE_MS = 30_000L
 
         private const val MTU = 1500
         private const val IPV4_ADDRESS = "10.111.222.1"

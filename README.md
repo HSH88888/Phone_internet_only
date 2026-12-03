@@ -1,4 +1,4 @@
-# 한앱 데이터 v2.0.2 — 순수 러스트 엔진 + 최소 안드로이드 껍데기
+# 한앱 데이터 v2.0.3 — 순수 러스트 엔진 + 최소 안드로이드 껍데기
 
 휴대폰에서 **내가 고른 여러 앱만** 모바일 데이터를 쓰게 하고, 나머지 앱은 데이터를 막는 앱입니다.
 데이터 한도를 **한 달 기준(기본)** 또는 **하루 기준**으로 정하고, **MB/GB** 로 용량을 고를 수 있으며,
@@ -6,7 +6,8 @@
 
 v2.0.0은 처음부터 다시 만든 버전이고, **v2.0.1**은 앱 하나만 골라도 그 앱이 인터넷을 쓸 수 있도록
 **인터넷 유지용 최소 시스템 서비스 자동 허용**(기본 켜짐)을 더했으며, **v2.0.2**는 상태 표시·VPN 자동 복구·
-모바일 데이터 꺼짐 안내를 고친 버전입니다.
+모바일 데이터 꺼짐 안내를, **v2.0.3**은 **와이파이를 연결해도 차단이 풀리지 않던(그리고 와이파이가 끊겨도
+다시 시작되지 않던) 네트워크 전환 감지**를 고친 버전입니다.
 
 - **엔진은 100% 순수 러스트** (`rust-engine/`, 외부 크레이트 **0개**, `std`만 사용)
 - **안드로이드 쪽은 OS가 요구하는 최소한의 껍데기** (`android/`, Kotlin + Jetpack Compose)
@@ -36,6 +37,8 @@ android/                     최소 껍데기 (Kotlin + Compose)
     core/KeyValue.kt         엔진의 key=value 결과·패킷 흐름 파싱
     data/SettingsStore.kt    설정 저장(허용 목록, 한도, 스위치)
     data/MobileData.kt       모바일 데이터 꺼짐 확인 + 설정 화면 열기 (v2.0.2)
+    data/NetworkWatch.kt     회선 판별·터널 필요 여부 규칙, 순수 함수 (v2.0.3)
+    data/NetworkInfoReader.kt  NetworkCapabilities → 회선 스냅숏 (VPN 제외) (v2.0.3)
     data/InstalledAppsRepository.kt  설치된 앱 목록
     data/UsageRepository.kt  NetworkStatsManager + TrafficStats 사용량
     vpn/AllowlistVpnService.kt  VpnService (핵심)
@@ -105,6 +108,38 @@ android/                     최소 껍데기 (Kotlin + Compose)
   그래서 스위치를 껐다 켜도 그 자리에서 터널이 다시 만들어집니다(`TunnelSync.effective` + `needsRebuild`).
 - **진단** 탭에 "자동 허용된 시스템 서비스"로 실제 제외된 패키지가 표시됩니다.
 
+### v2.0.3 — 와이파이 전환 시 차단이 안 풀리던 버그
+
+1. **네트워크 콜백을 `registerDefaultNetworkCallback` → `NetworkRequest` 로 교체**
+   VPN 터널이 켜져 있으면 **VPN 자신이 기본 네트워크**가 됩니다. 그래서 v2.0.2까지 쓴
+   `registerDefaultNetworkCallback` 은 그 뒤로 Wi-Fi 를 연결하거나 끊어도 `onAvailable`/`onLost` 를
+   제때 주지 않았고, 와이파이 일시정지도 모바일 복구도 일어나지 않았습니다.
+   이제 `NetworkRequest.Builder().addCapability(NET_CAPABILITY_INTERNET).addCapability(NET_CAPABILITY_NOT_VPN)`
+   으로 **VPN이 아닌 실제 회선만** 감시합니다(`registerNetworkCallback(request, callback)`).
+   (`NetworkRequest.Builder()` 는 만든 직후 `NOT_VPN` 을 기본으로 갖지만, 뜻을 분명히 하려고 직접 적었습니다.)
+2. **VPN 이벤트 무시 + 150ms 디바운스**
+   콜백마다 `applySettings()` 를 부르면 Wi-Fi 연결 직후(검증 전/후) 여러 번 터널을 다시 만들어 깜빡입니다.
+   VPN(`TRANSPORT_VPN`) 이벤트는 버리고, 나머지는 `handler.removeCallbacks` 로 150ms 모아 한 번만 반영합니다.
+3. **회선 판별을 순수 함수로 고정** (`NetworkWatch`)
+   - `TRANSPORT_VPN` 은 회선에서 **항상 제외**합니다.
+   - `TRANSPORT_WIFI` + `NET_CAPABILITY_INTERNET` 이면 **`VALIDATED` 를 기다리지 않고** 바로 와이파이로 봅니다
+     (막 연결된 와이파이는 검증이 몇 초 늦게 붙습니다).
+   - Wi-Fi 와 모바일이 같이 잡히면 **Wi-Fi 우선**.
+   - `tunnelNeeded(enabled, pauseOnWifi, allowedCount, kind)` 는 러스트 `state::decide` 와 같은 규칙이며,
+     서비스와 화면이 **같은 함수**로 판단해 서로 어긋나지 않습니다.
+4. **5초 안전망** — 제조사(삼성 One UI 등)에서 콜백이 누락·지연되는 경우를 대비해, 서비스가 5초마다
+   "회선이 바뀌었거나 필요/실제가 어긋났는지"만 확인하고 그때만 다시 적용합니다. 터널 생성 실패 후에는
+   30초 쉬었다 다시 시도합니다.
+5. **앱 복귀 시 즉시 동기화** — `MainViewModel.syncTunnelWithNetwork()` 가 `onResumed()` 와 진단 갱신 때
+   설정·현재 회선·`VpnState.running` 을 비교해, 어긋나 있으면 `AllowlistVpnService.refresh()` 로 맞춥니다.
+   (와이파이인데 터널이 열려 있음 → 닫기, 와이파이가 끊겼는데 쉬고 있음 → 다시 열기)
+6. **`setUnderlyingNetworks` 개선** — `allNetworks` 의 첫 회선을 고르던 것을 **Wi-Fi 우선, 인터넷 되는 실제 회선 전체**로
+   바꿨습니다(Wi-Fi·모바일이 같이 잡혀도 모바일을 고르지 않음).
+7. **터널 종료/재시작 정리** — `closeTunnel()` 은 터널 객체가 없어도 Rust 루프를 반드시 멈추고,
+   `Engine::stop_tunnel()` 은 스레드가 **fd 사용을 끝낼 때까지(최대 2초 확인 후) join** 한 뒤에 돌아갑니다.
+   Android 가 fd 를 닫는 순서가 지켜지므로 이중 close 가 없습니다. Rust 쪽 `start_tunnel` 을 메서드로 빼고
+   `tunnel_start_stop_cycle_is_safe` 테스트로 "닫고 다시 열기"를 고정했습니다.
+
 ### v2.0.2 — 상태 표시·VPN 자동 복구·모바일 데이터 꺼짐 안내
 
 1. **`key=value` 파서 버그 수정**
@@ -157,7 +192,7 @@ android/                     최소 껍데기 (Kotlin + Compose)
 
 ```bash
 cd rust-engine
-cargo test                      # 유닛 테스트 56개
+cargo test                      # 유닛 테스트 58개
 ANDROID_NDK_HOME=/path/to/ndk ./build-android.sh   # arm64-v8a, armeabi-v7a, x86_64
 ```
 
@@ -168,7 +203,7 @@ ANDROID_NDK_HOME=/path/to/ndk ./build-android.sh   # arm64-v8a, armeabi-v7a, x86
 
 ```bash
 cd android
-./gradlew testDebugUnitTest     # Kotlin 유닛 테스트 47개
+./gradlew testDebugUnitTest     # Kotlin 유닛 테스트 62개
 ./gradlew assembleDebug         # app/build/outputs/apk/debug/app-debug.apk
 ```
 

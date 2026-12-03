@@ -19,6 +19,8 @@ import com.hsh.phoneinternet.core.parseCapInput
 import com.hsh.phoneinternet.data.AppEntry
 import com.hsh.phoneinternet.data.InstalledAppsRepository
 import com.hsh.phoneinternet.data.MobileData
+import com.hsh.phoneinternet.data.NetworkInfoReader
+import com.hsh.phoneinternet.data.NetworkWatch
 import com.hsh.phoneinternet.data.SettingsStore
 import com.hsh.phoneinternet.data.UsageRepository
 import com.hsh.phoneinternet.vpn.AllowlistVpnService
@@ -89,6 +91,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 방금 자동으로 서비스를 띄웠는지(연달아 중복 시작을 막는다). */
     private var lastAutoStartAt = 0L
+
+    /** 방금 네트워크 기준으로 서비스를 동기화했는지. */
+    private var lastSyncAt = 0L
 
     init {
         val settings = store.read()
@@ -188,9 +193,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** 화면이 다시 보일 때(앱 복귀) 최신 상태로 맞춘다. */
     fun onResumed() {
         reconcileVpnState()
+        // 복귀 직후에는 회선과 터널 상태를 바로 맞춘다(v2.0.3).
+        syncTunnelWithNetwork(force = true)
         refreshUsage()
         refreshDiagnostics()
         refreshMobileData()
+    }
+
+    /**
+     * 저장된 설정 · 현재 회선 · 실제 터널 상태가 어긋나 있으면 서비스에 즉시 맞추라고 알린다(v2.0.3).
+     *
+     * 서비스 자신도 네트워크 콜백과 5초 재확인으로 스스로 맞추지만, 앱을 다시 열었을 때는
+     * 사용자가 화면을 보는 동안 바로 맞는 편이 좋다.
+     * - 와이파이에 연결됐는데 터널이 열린 채 남아 차단이 계속되는 경우 → 터널을 닫게 한다.
+     * - 와이파이가 끊겼는데 서비스가 쉬고 있는 경우 → 터널을 다시 만들게 한다.
+     */
+    fun syncTunnelWithNetwork(force: Boolean = false) {
+        val settings = store.read()
+        if (!settings.enabled || settings.allowlist.isEmpty()) return
+        // VPN 권한이 없으면(reconcileVpnState 가 스위치를 끈다) 여기서 할 일이 없다.
+        if (runCatching { VpnService.prepare(getApplication()) }.getOrNull() != null) return
+
+        val kind = NetworkInfoReader.read(getApplication())
+        val needed = NetworkWatch.tunnelNeeded(
+            enabled = true,
+            pauseOnWifi = settings.pauseOnWifi,
+            allowedCount = settings.allowlist.size,
+            kind = kind,
+        )
+        val running = VpnState.status.value.running
+        if (!NetworkWatch.outOfSync(needed, running)) return
+
+        val now = System.currentTimeMillis()
+        if (!force && now - lastSyncAt < SYNC_DEBOUNCE_MS) return
+        lastSyncAt = now
+        AllowlistVpnService.refresh(getApplication())
     }
 
     // ------------------------------------------------------------------
@@ -419,6 +456,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshDiagnostics() {
+        // 회선이 바뀌었는데 서비스가 못 봤을 때 여기서 잡는다(v2.0.3).
+        syncTunnelWithNetwork()
         viewModelScope.launch {
             val flows = NativeCore.recentFlows().take(12)
             val owners = withContext(Dispatchers.IO) { flows.map { flowOwner(it) } }
@@ -461,5 +500,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private companion object {
         /** 앱 복귀 직후 같은 시작 요청이 겹치지 않게 하는 간격. */
         const val AUTO_START_DEBOUNCE_MS = 3_000L
+
+        /** 화면 쪽에서 네트워크 기준 동기화를 다시 보내는 간격. */
+        const val SYNC_DEBOUNCE_MS = 15_000L
     }
 }

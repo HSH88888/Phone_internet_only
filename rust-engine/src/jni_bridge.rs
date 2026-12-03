@@ -19,6 +19,10 @@ use crate::state::{self, FirewallSettings, NetworkKind};
 use crate::usage::{CapStatus, DataCap, UsageSnapshot};
 use crate::{ENGINE_NAME, ENGINE_VERSION};
 
+/// `stop_tunnel` 이 스레드 종료를 기다리는 최대 시간(250ms x 8 = 2초).
+const STOP_WAIT_STEPS: u32 = 8;
+const STOP_WAIT_STEP: std::time::Duration = std::time::Duration::from_millis(250);
+
 type jboolean = u8;
 type jint = i32;
 type jlong = i64;
@@ -158,10 +162,52 @@ impl Engine {
             control.request_stop();
         }
         if let Some(thread) = self.thread.take() {
-            // poll 타임아웃이 250ms라 곧 끝난다.
+            // poll 타임아웃이 250ms라 곧 끝난다. 무한정 기다리지 않도록 확인하며 join 한다.
+            // (스레드가 fd 를 쓰는 중에 Android 가 fd 를 닫으면 재사용된 fd 를 건드릴 수 있어서,
+            //  "스레드 종료 → 그다음 fd 닫기" 순서를 반드시 지킨다)
+            let mut waited = 0u32;
+            while !thread.is_finished() && waited < STOP_WAIT_STEPS {
+                std::thread::sleep(STOP_WAIT_STEP);
+                waited += 1;
+            }
+            if !thread.is_finished() {
+                crate::log::error("TUN 루프가 시간 안에 끝나지 않았습니다 — join 계속");
+            }
             let _ = thread.join();
         }
         was_running
+    }
+
+    /// TUN 루프를 시작한다. Android 가 넘긴 fd 는 닫지 않고 빌려만 쓴다.
+    ///
+    /// `0`=시작, `-1`=이미 돌고 있음, `-2`=잘못된 fd
+    fn start_tunnel(&mut self, fd: i32) -> i32 {
+        if self
+            .control
+            .as_ref()
+            .map(|control| control.is_running())
+            .unwrap_or(false)
+        {
+            return -1;
+        }
+        // 이전 스레드가 남아 있으면 fd 사용을 끝낼 때까지 기다렸다가 정리한다.
+        self.stop_tunnel();
+        if fd < 0 {
+            return -2;
+        }
+        let control = Arc::new(TunControl::new());
+        let stats = Arc::clone(&self.stats);
+        let thread = spawn_tun_loop(fd, stats, Arc::clone(&control));
+        self.control = Some(control);
+        self.thread = Some(thread);
+        0
+    }
+
+    fn tunnel_running(&self) -> bool {
+        self.control
+            .as_ref()
+            .map(|control| control.is_running())
+            .unwrap_or(false)
     }
 
     fn decision_line(&self, network: NetworkKind) -> String {
@@ -401,22 +447,7 @@ pub unsafe extern "system" fn Java_com_hsh_phoneinternet_core_RustEngine_startTu
     _this: jobject,
     fd: jint,
 ) -> jint {
-    with_engine(|engine| {
-        if engine.control.as_ref().map(|c| c.is_running()).unwrap_or(false) {
-            return -1; // 이미 돌고 있음
-        }
-        // 이전 스레드가 남아 있으면 정리한다.
-        engine.stop_tunnel();
-        if fd < 0 {
-            return -2;
-        }
-        let control = Arc::new(TunControl::new());
-        let stats = Arc::clone(&engine.stats);
-        let thread = spawn_tun_loop(fd, stats, Arc::clone(&control));
-        engine.control = Some(control);
-        engine.thread = Some(thread);
-        0
-    })
+    with_engine(|engine| engine.start_tunnel(fd))
 }
 
 #[no_mangle]
@@ -435,18 +466,7 @@ pub unsafe extern "system" fn Java_com_hsh_phoneinternet_core_RustEngine_tunnelR
     _env: *mut JniEnv,
     _this: jobject,
 ) -> jboolean {
-    with_engine(|engine| {
-        let running = engine
-            .control
-            .as_ref()
-            .map(|control| control.is_running())
-            .unwrap_or(false);
-        if running {
-            1
-        } else {
-            0
-        }
-    })
+    with_engine(|engine| if engine.tunnel_running() { 1 } else { 0 })
 }
 
 #[no_mangle]
@@ -517,5 +537,61 @@ mod tests {
         // 구조체 크기 = 172개의 포인터 (GetArrayLength까지).
         let expected = std::mem::size_of::<P>() * 172;
         assert_eq!(std::mem::size_of::<JniNativeInterface>(), expected);
+    }
+
+    /// 와이파이 ↔ 모바일 전환처럼 "닫고 다시 열기"를 반복해도 안전한지 고정한다(v2.0.3).
+    ///
+    /// - 이미 돌고 있으면 -1, 잘못된 fd 는 -2
+    /// - stop 은 두 번 불러도 안전하다
+    /// - 루프는 빌려온 fd 를 닫지 않는다(Android 가 나중에 한 번만 닫는다 → 이중 close 없음)
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn tunnel_start_stop_cycle_is_safe() {
+        use std::os::unix::io::AsRawFd;
+
+        let file = std::fs::File::open("/dev/null").expect("/dev/null");
+        let fd = file.as_raw_fd();
+        let mut engine = Engine::default();
+
+        assert_eq!(engine.start_tunnel(fd), 0, "첫 시작은 성공");
+        let mut started = false;
+        for _ in 0..200 {
+            if engine.tunnel_running() {
+                started = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(started, "TUN 루프가 시작되지 않았다");
+        assert_eq!(engine.start_tunnel(fd), -1, "이미 돌고 있으면 -1");
+
+        engine.stop_tunnel();
+        assert!(!engine.tunnel_running());
+        engine.stop_tunnel(); // 전환 중 중복 정리
+
+        // 회선이 바뀌어 다시 여는 경우.
+        assert_eq!(engine.start_tunnel(fd), 0);
+        engine.stop_tunnel();
+
+        // 잘못된 fd 는 시작하지 않는다.
+        assert_eq!(engine.start_tunnel(-1), -2);
+
+        let still_open = std::fs::metadata(format!("/proc/self/fd/{}", fd)).is_ok();
+        assert!(still_open, "터널 루프가 빌려온 fd 를 닫아 버렸습니다");
+        // 원래 소유자(File)가 닫는다.
+        drop(file);
+    }
+
+    /// 터널을 닫은 뒤에도 방화벽 판단(차단 필요 여부)은 그대로 유지된다.
+    #[test]
+    fn decision_does_not_depend_on_tunnel_object() {
+        let mut engine = Engine::default();
+        engine.enabled = true;
+        engine.pause_on_wifi = true;
+        engine.allowlist.add("com.kakao.talk");
+        engine.stop_tunnel();
+        assert!(engine.decision_line(NetworkKind::Cellular).contains("state=active"));
+        assert!(engine.decision_line(NetworkKind::Wifi).contains("state=paused_on_wifi"));
+        assert!(!engine.tunnel_running());
     }
 }
