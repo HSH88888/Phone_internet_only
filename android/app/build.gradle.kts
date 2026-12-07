@@ -11,8 +11,8 @@ android {
     applicationId = "com.hsh.phoneinternet"
     minSdk = 26
     targetSdk = 36
-    versionCode = 7
-    versionName = "2.0.4"
+    versionCode = 8
+    versionName = "2.0.5"
 
     // 순수 러스트 엔진(.so)을 jniLibs에서 그대로 APK에 넣는다.
     ndk {

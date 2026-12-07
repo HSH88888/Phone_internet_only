@@ -1,5 +1,6 @@
 package com.hsh.phoneinternet.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -45,11 +47,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -96,9 +101,9 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 14.dp),
         ) {
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(4.dp))
             // 모바일 데이터가 꺼져 있으면 "차단이 안 된다"는 오해가 생긴다. 먼저 알려 준다.
             if (ui.mobileDataEnabled == false) {
                 MobileDataBanner(onOpenSettings = onOpenMobileDataSettings)
@@ -110,9 +115,9 @@ fun HomeScreen(
                 onTogglePauseOnWifi = viewModel::setPauseOnWifi,
                 onToggleAutoAllowSystem = viewModel::setAutoAllowSystemNetwork,
             )
-            Spacer(Modifier.height(12.dp))
-            TabRow(selected = ui.tab, onSelect = viewModel::onTabChange)
             Spacer(Modifier.height(8.dp))
+            TabRow(selected = ui.tab, onSelect = viewModel::onTabChange)
+            Spacer(Modifier.height(6.dp))
             when (ui.tab) {
                 0 -> AppsTab(
                     ui = ui,
@@ -146,22 +151,24 @@ private fun TabRow(selected: Int, onSelect: (Int) -> Unit) {
     val tabs = listOf("허용 앱", "데이터 한도", "진단")
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         tabs.forEachIndexed { index, label ->
             val isSelected = selected == index
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(10.dp),
                 color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
                 else MaterialTheme.colorScheme.surfaceVariant,
                 modifier = Modifier
                     .weight(1f)
                     .clickable { onSelect(index) },
             ) {
+                // 탭 높이를 10dp → 7dp로 줄여 앱 목록에 세로 공간을 넘긴다(v2.0.5).
                 Text(
                     text = label,
-                    modifier = Modifier.padding(vertical = 10.dp),
+                    modifier = Modifier.padding(vertical = 7.dp),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    fontSize = 13.sp,
                     color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
                     else MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
@@ -231,11 +238,17 @@ private fun StatusCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        // v2.0.5: 상단 카드를 한 화면에 앱이 많이 보이도록 컴팩트하게 재배치했다.
+        //  - 상태 줄(점·제목·스위치)은 그대로, 설명 문구는 한 줄 요약으로
+        //  - 두 설정은 한 줄짜리 행으로, 긴 설명은 "?"를 누를 때만 펼진다.
+        Column(Modifier.padding(start = 14.dp, end = 8.dp, top = 2.dp, bottom = 2.dp)) {
+            Row(
+                modifier = Modifier.heightIn(min = 44.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Box(
                     Modifier
-                        .size(10.dp)
+                        .size(9.dp)
                         .clip(CircleShape)
                         .background(accent),
                 )
@@ -243,80 +256,112 @@ private fun StatusCard(
                 Text(
                     text = title,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp,
+                    fontSize = 17.sp,
                     color = accent,
+                    maxLines = 1,
                 )
                 Spacer(Modifier.weight(1f))
                 Switch(checked = ui.enabled, onCheckedChange = onToggleEnabled)
             }
+            val blocked = if (ui.stats.isNotEmpty()) BlockedStats.fromKeyValues(ui.stats) else null
+            Text(
+                text = "허용 앱 ${ui.selected.size}개 · 나머지 차단" +
+                    (blocked?.let { " · 막은 패킷 ${it.packets}개 · ${it.human}" } ?: ""),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 17.dp, end = 8.dp, bottom = 2.dp),
+            )
             if (enabledButStopped) {
-                Spacer(Modifier.height(6.dp))
                 Text(
                     "스위치는 켜져 있지만 VPN이 동작하지 않아 지금은 차단되지 않아요.",
                     color = MaterialTheme.colorScheme.error,
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "허용 앱 ${ui.selected.size}개 · 나머지 앱은 모바일 데이터 차단" +
-                    if (ui.autoAllowSystemNetwork) " · 시스템 연결 서비스는 자동 허용" else "",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 13.sp,
-            )
-            if (ui.stats.isNotEmpty()) {
-                val blocked = BlockedStats.fromKeyValues(ui.stats)
-                Text(
-                    text = "지금까지 막은 패킷 ${blocked.packets}개 · ${blocked.human}",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 13.sp,
+                    modifier = Modifier.padding(start = 17.dp, end = 8.dp, bottom = 2.dp),
                 )
             }
             if (!ui.nativeAvailable) {
-                Spacer(Modifier.height(6.dp))
                 Text(
                     "차단 엔진(.so)을 불러오지 못했어요. 앱을 다시 설치해 주세요.",
                     color = MaterialTheme.colorScheme.error,
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(start = 17.dp, end = 8.dp, bottom = 2.dp),
                 )
             }
             status.error?.let {
-                Spacer(Modifier.height(6.dp))
-                Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
-            }
-            Spacer(Modifier.height(10.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-            Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("와이파이에서는 멈추기", fontSize = 14.sp)
-                    Text(
-                        "와이파이에 연결되면 차단을 잠시 꺼요",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(checked = ui.pauseOnWifi, onCheckedChange = onTogglePauseOnWifi)
-            }
-            Spacer(Modifier.height(10.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-            Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("인터넷 유지용 최소 시스템 서비스 자동 허용", fontSize = 14.sp)
-                    Text(
-                        "Google Play 서비스·NetworkStack 등 기본 연결 서비스가 같이 통과해야 " +
-                            "고른 앱도 인터넷이 돼요. 설치된 것만 자동으로 넣어요.",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = ui.autoAllowSystemNetwork,
-                    onCheckedChange = onToggleAutoAllowSystem,
+                Text(
+                    it,
+                    color = MaterialTheme.colorScheme.error,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(start = 17.dp, end = 8.dp, bottom = 2.dp),
                 )
             }
+            Spacer(Modifier.height(4.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+            CompactToggle(
+                title = "와이파이에서 멈추기",
+                detail = "와이파이에 연결되면 차단을 잠시 꺼요. (모바일 데이터로 바뀌면 다시 켜져요)",
+                checked = ui.pauseOnWifi,
+                onCheckedChange = onTogglePauseOnWifi,
+            )
+            CompactToggle(
+                title = "시스템 서비스 자동 허용",
+                detail = "Google Play 서비스·NetworkStack 같은 기본 연결 서비스가 같이 통과해야 " +
+                    "고른 앱도 인터넷이 돼요. 설치된 것만 자동으로 넣어요.",
+                checked = ui.autoAllowSystemNetwork,
+                onCheckedChange = onToggleAutoAllowSystem,
+            )
+        }
+    }
+}
+
+/**
+ * 제목 한 줄 + 스위치. 긴 설명은 오른쪽 "?"를 누를 때만 아래에 펼친다(v2.0.5).
+ * 설명을 늘 보여 주면 상단 카드가 화면 절반을 먹어 앱 목록이 가려졌다.
+ */
+@Composable
+private fun CompactToggle(
+    title: String,
+    detail: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    var detailOpen by remember { mutableStateOf(false) }
+    Column {
+        Row(
+            modifier = Modifier.heightIn(min = 34.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(title, fontSize = 13.sp, maxLines = 1)
+            Spacer(Modifier.width(6.dp))
+            Box(
+                modifier = Modifier
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .clickable { detailOpen = !detailOpen },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "?",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            Switch(checked = checked, onCheckedChange = onCheckedChange)
+        }
+        if (detailOpen) {
+            Text(
+                text = detail,
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(end = 46.dp, bottom = 4.dp),
+            )
         }
     }
 }
@@ -330,34 +375,46 @@ private fun AppsTab(
     onRefresh: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
+        // v2.0.5: 검색창을 56dp 기본 높이의 OutlinedTextField에서 38dp 컴팩트 필드로 바꿔
+        // 허용 앱 목록이 화면 아래까지 넓게 보이게 했다.
         Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
+            CompactSearchField(
                 value = ui.search,
                 onValueChange = onSearch,
-                label = { Text("앱 검색") },
-                singleLine = true,
                 modifier = Modifier.weight(1f),
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(6.dp))
             // 앱을 새로 설치했는데 목록에 안 보일 때 바로 다시 읽는 버튼(v2.0.4).
             OutlinedButton(
                 onClick = onRefresh,
                 enabled = !ui.refreshingApps,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                modifier = Modifier.height(38.dp),
             ) {
                 Text(
                     text = if (ui.refreshingApps) "불러오는 중" else "새로고침",
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                 )
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(checked = ui.showSystem, onCheckedChange = onShowSystem)
-            Text("시스템 앱까지 보기", fontSize = 13.sp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onShowSystem(!ui.showSystem) },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(
+                checked = ui.showSystem,
+                onCheckedChange = onShowSystem,
+                modifier = Modifier.size(22.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text("시스템 앱까지 보기", fontSize = 12.sp)
             Spacer(Modifier.weight(1f))
             Text(
                 "앱 ${ui.apps.size}개 · 허용 ${ui.selected.size}개",
-                fontSize = 13.sp,
+                fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.primary,
             )
         }
@@ -379,18 +436,62 @@ private fun AppsTab(
     }
 }
 
+/** 높이가 38dp인 검색창. 글자를 넣기 전엔 "앱 검색"을 연하게 보여 준다. */
+@Composable
+private fun CompactSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier.height(38.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                ),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                modifier = Modifier.fillMaxWidth(),
+                decorationBox = { innerTextField ->
+                    if (value.isEmpty()) {
+                        Text(
+                            "앱 검색",
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    innerTextField()
+                },
+            )
+        }
+    }
+}
+
 @Composable
 private fun AppRow(entry: AppEntry, checked: Boolean, onToggle: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onToggle)
-            .padding(vertical = 6.dp),
+            .padding(vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
-                .size(34.dp)
+                .size(30.dp)
                 .clip(CircleShape)
                 .background(initialColor(entry.packageName)),
             contentAlignment = Alignment.Center,
@@ -399,12 +500,12 @@ private fun AppRow(entry: AppEntry, checked: Boolean, onToggle: () -> Unit) {
                 entry.label.take(1),
                 color = Color(0xFF0B1220),
                 fontWeight = FontWeight.Bold,
-                fontSize = 15.sp,
+                fontSize = 14.sp,
             )
         }
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(entry.label, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp)
+            Text(entry.label, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
             Text(
                 entry.packageName,
                 maxLines = 1,
@@ -413,7 +514,11 @@ private fun AppRow(entry: AppEntry, checked: Boolean, onToggle: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Checkbox(checked = checked, onCheckedChange = { onToggle() })
+        Checkbox(
+            checked = checked,
+            onCheckedChange = { onToggle() },
+            modifier = Modifier.size(22.dp),
+        )
     }
 }
 
@@ -641,7 +746,7 @@ private fun DiagnosticsTab(ui: UiState, onRefresh: () -> Unit, onClear: () -> Un
                 Text("자동 허용된 시스템 서비스", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                 if (!ui.autoAllowSystemNetwork) {
                     Text(
-                        "설정에서 꺼 두었어요. (인터넷 유지용 최소 시스템 서비스 자동 허용)",
+                        "설정에서 꺼 두었어요. (시스템 서비스 자동 허용)",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
